@@ -38,7 +38,11 @@ There is no preview mode for the owner in v1. Preview exists only as a dry-run s
 - **Roles:** only the root session of a host may write. Claude Code subagents, DSH workers and other delegated sessions hold read-only grants in v1; a hook cannot raise them.
 - If authorization cannot be verified, the coding turn continues without Nexus. Scope of guarantee: managed integrations, not arbitrary software running as the OS owner.
 
-**Recall.** Once per eligible human prompt, search the current project using bounded lexical input. Skip private/no-memory requests, trivial input and synthetic follow-ups. Show bounded, clearly attributed evidence; IDs-only remains a supported host mode. When delivering body text, check the pinned revision is still current and permitted at delivery. **A hard 4-second ceiling** applies to automatic recall; past it, the turn continues without Nexus. A timeout or changed record means no evidence from that result, not an unbounded retry. The p95 overhead budget is set from the Phase 0 baseline measurement. Keep explicit history inspection separate. Instrument offers, confirmed reads, skips and latency separately; a hit alone does not establish that a model used a fact. v2's evidence graph stays opt-in and outside this plan.
+**Recall.** Once per eligible human prompt, search the current project using bounded lexical input. Skip private/no-memory requests, trivial input and synthetic follow-ups. Show bounded, clearly attributed evidence; IDs-only remains a supported host mode. When delivering body text, check the pinned revision is still current and permitted at delivery. **A hard 4-second ceiling** applies to automatic recall; past it, the turn continues without Nexus. A timeout or changed record means no evidence from that result, not an unbounded retry. **The latency budget (accepted by the owner, 26 November 2026)** has two parts, both measured with `benchmarks/recall_latency/run.py` (client-side MCP round trip; host dispatch excluded) against the Phase 0 baseline:
+1. On a warm server, recall p95 at 2000 memories is no more than 25 ms above main's baseline of 4.9 ms.
+2. After a cold start, the first recall, including server launch, completes within 1 s.
+
+A change that breaks either part does not ship. Keep explicit history inspection separate. Instrument offers, confirmed reads, skips and latency separately; a hit alone does not establish that a model used a fact. v2's evidence graph stays opt-in and outside this plan.
 
 **Capture and correction.** Consider at most one candidate per completed root turn.
 
@@ -102,7 +106,7 @@ Start with a disposable pilot, then one owner-selected repo in recall-only; offe
 | Explicit save | Allowed in recall-only when the owner types it in their own prompt; model-requested saves refused. |
 | Capture | Hybrid: model drafts; auto-create only with a verbatim owner span of about six words from the same root turn; otherwise a proposal. Subagents and workers never write. |
 | Identity | Both worktree and main checkout inside the approved folder; moves refused until recovered; submodules unsupported; private-group group-write accepted on Linux; registry version 2 fails old builds closed. |
-| Gates | Dry run at least 50 items and 90% create precision; any host may propose in the handoff test; 4 s recall ceiling; Linux gates in Phase 0; first real DSH save opens Phase 2 with owner-approved spend. |
+| Gates | Dry run at least 50 items and 90% create precision; any host may propose in the handoff test; 4 s recall ceiling; latency budget +25 ms warm p95 at 2000 memories and a 1 s cold first recall (accepted 26 November 2026, §3); Linux gates in Phase 0; first real DSH save opens Phase 2 with owner-approved spend. |
 | Migration | v1 stores migrate in place at rollout with a verified backup, starting in recall-only. DSH's single shared record stays untouched until Phase 2. |
 | Consolidation | Salvage branch first; one PR per branch with merge commits in the order in §6; no deletions. |
 
