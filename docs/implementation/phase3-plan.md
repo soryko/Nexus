@@ -33,11 +33,11 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
 | Recall per prompt, catalog repo | T | T | T | T |
-| Recall within the 4 s ceiling | – (2 s cap) | – (2 s documented) | – (5 s / 4.5 s) | T |
+| Recall within the 4 s ceiling | – (2 s cap) | – (2 s documented) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | T | T | T | T |
 | Explicit owner save (maintain) | T | T | T | **R** (`nexus_remember`) |
 | Save refused in recall-only | T | T | T | T |
-| Subagent / worker cannot save | – | – (unknown) | T (missing `_meta` → root) | T |
+| Subagent / worker cannot save | – | – (unknown) | T (root only on equal ids, no parent id) | T |
 | Completion / Stop event | – on catalog | – (unproven) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | T (no reason shown) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
@@ -62,3 +62,19 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
    - Run one real recall turn.
 6. **Real runs:** one disposable-host run per claimed feature, per host. The owner runs anything that needs their credentials, as in Phase 2.
 7. **Latency:** re-measure recall per host against the budget (warm p95 at most 25 ms over 4.9 ms; cold first recall within 1 s). Record the results here.
+
+## Progress
+
+**28 November, Antigravity, commit after `953a983`.** All macOS measurements were taken against the gate fixture.
+- **Gate fixture:** `tools/phase3_fixture.py`, with tests. The negative control (disable repo a) reports broken.
+- **Roles:**
+  - The gateway now treats a call as root only on positive evidence: both conversation ids present and equal, and no parent id.
+  - A call without `_meta` is delegated (read-only). The new test assertions fail against the old code.
+- **Ceiling:** every hook in `hooks.json` is capped at 4 s, and `hook.mjs` gives the Python hook 3.5 s. A stalled hook returns the fallback inside 4 s; the old limits fail that test.
+- **Recall cost (measured, macOS, 20 runs per repo after 2 warm-ups):**
+  - Before: median about 1,030 ms. About 0.6 s of that was importing the MCP SDK and pydantic, through `nexus_memory.activity` and `nexus_memory.transport.codex`, and neither is used on the hook path.
+  - After those imports became lazy: median 331 ms, p95 385 ms in repo a (22/22 hits); 356 ms and 395 ms in repo b (0/22 hits).
+  - Minting the per-call grant costs about 136 ms.
+  - A regression test keeps both SDKs out of the hook process.
+- **Open: catalog growth.** Each recall leaves a delegated session row in the catalog, 26 after one measurement round. The rows are never cleaned up.
+- **Deferred: Stop receipt.** Two things are unknown: which Stop-hook output field Antigravity renders to the user, and a committed-write record to report from (the transcript only shows that a tool was called). Both need a real-host probe.

@@ -61,6 +61,7 @@ LEASE_TTL_SECONDS = 10.0
 # conversation, which may be another project.
 CONVERSATION_META = "antigravity.google/conversation_id"
 ROOT_CONVERSATION_META = "antigravity.google/root_conversation_id"
+PARENT_CONVERSATION_META = "antigravity.google/parent_conversation_id"
 # The read-only tools the Atlas MCP App (tools/mcp_apps_ui/src/atlas.js) calls itself. Those calls
 # come from the app, not the model, so no PreToolUse hook writes a host lease for them. A leased
 # open_atlas grants them lease-free for its project only, for a fixed window that use does not
@@ -348,11 +349,15 @@ class GuardedService:
         meta = params.get("_meta") if isinstance(params, dict) else getattr(params, "meta", None)
         if not isinstance(meta, dict):
             meta = getattr(ctx, "meta", None)
+        # Root only on positive evidence: Antigravity sends both ids on every call (2.35.0,
+        # benchmarks/agy_correlation), equal in the root conversation, and adds a parent id inside a
+        # subagent. Anything else, including a call with no _meta at all, gets a read-only grant.
         if isinstance(meta, dict):
             own, root = meta.get(CONVERSATION_META), meta.get(ROOT_CONVERSATION_META)
-            if isinstance(own, str) and isinstance(root, str) and own and root and own != root:
-                return "delegated"
-        return "root"
+            if (isinstance(own, str) and isinstance(root, str) and own and own == root
+                    and not meta.get(PARENT_CONVERSATION_META)):
+                return "root"
+        return "delegated"
 
     def _broker(self, project: Any, role: str) -> Any:
         from nexus_memory.transport.harnesses.generic import resume

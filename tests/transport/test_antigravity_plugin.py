@@ -986,6 +986,10 @@ def test_mcp_gateway_serves_a_catalog_repo_through_the_fence(tmp_path: Path) -> 
             assert saved.is_error is False, saved.content
             other = {**record, "idempotency_key": "g2", "content": "subagent write"}
             assert code(await client.call_tool("record", other, meta=subagent)) == "space_read_only"
+            # Root needs positive evidence: no _meta, or a parent id, is a read-only (delegated) call.
+            assert code(await client.call_tool("record", {**other, "idempotency_key": "g3"})) == "space_read_only"
+            child = {**CONV_META, "antigravity.google/parent_conversation_id": "conv-0"}
+            assert code(await client.call_tool("record", {**other, "idempotency_key": "g4"}, meta=child)) == "space_read_only"
             found = await client.call_tool("search", {"query": "gwkestrel"}, meta=subagent)
             assert json.loads(found.content[0].text)["hits"]
             # An interrupted disable (catalog off, registry not yet denied) is enforced by the fence itself;

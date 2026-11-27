@@ -56,7 +56,9 @@ function main() {
   const res = spawnSync(runtime.python, ['-I', '-B', hookScript, mode], {
     input: stdinText,
     encoding: 'utf-8',
-    timeout: 4500,
+    // Plan §3: automatic recall has a hard 4 s ceiling, after which the turn continues without Nexus.
+    // The host kills the hook at 4 s (hooks.json); this leaves room for node itself and the fallback.
+    timeout: 3500,
     windowsHide: true,
     env: process.env,
   });

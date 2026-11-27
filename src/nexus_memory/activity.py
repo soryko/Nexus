@@ -23,12 +23,15 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from mcp.server.context import ServerRequestContext
-from mcp.types import CallToolResult, TextContent
-from pydantic import BaseModel
+# The MCP SDK and pydantic cost about half a second to import. Hook processes import this module
+# only to append journal rows, and each one is a fresh process under the 4 s recall ceiling, so
+# the MCP types are imported where a server result is actually inspected.
+if TYPE_CHECKING:
+    from mcp.server.context import ServerRequestContext
+    from pydantic import BaseModel
 
 from nexus_memory.domain.errors import NexusError
 
@@ -494,6 +497,9 @@ def _error_code_from_text(text: str) -> str:
 
 
 def _structured_dict(result: Any) -> dict[str, Any] | None:
+    from mcp.types import CallToolResult
+    from pydantic import BaseModel
+
     if isinstance(result, CallToolResult):
         return dict(result.structured_content) if isinstance(result.structured_content, Mapping) else None
     if isinstance(result, BaseModel):
@@ -507,6 +513,8 @@ def _structured_dict(result: Any) -> dict[str, Any] | None:
 
 
 def _is_error_result(result: Any) -> tuple[bool, str | None]:
+    from mcp.types import CallToolResult, TextContent
+
     if isinstance(result, CallToolResult) and result.is_error:
         texts = [item.text for item in result.content if isinstance(item, TextContent)]
         return True, _error_code_from_text(texts[0]) if texts else "internal_error"
