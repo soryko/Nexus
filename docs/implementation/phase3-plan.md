@@ -32,7 +32,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
-| Recall per prompt, catalog repo | T | T | T | T |
+| Recall per prompt, catalog repo | T | T | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | T | T | T | T |
 | Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
@@ -149,6 +149,16 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 - Run it in your real profile against a throwaway approved folder. That writes to your real registry and catalog, and needs `revoke-folder` afterwards.
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
+
+### R3 (28 November): recall proven, disable not reached
+
+DSH 0.2.2-alpha.2 headless, `deepseek-account` / `deepseek-flash`, session `session-cd42244c-2857-4552-b354-4933a7f3100d`. Usage (**measured**, from the stream): 5,142 uncached input, 40,192 cache-read and 576 output tokens over three steps.
+
+Proven: a real `mnemon_recall` on a catalog repo returned the seeded record (`82a7bb65…`, token `gate867239da8c3d`) through the `dsh-worker` read grant. That read path was the Phase 2 gap.
+
+Not established, **disable reaches an open session**. The watcher disabled repo a after the first result (`status` then reported `Off`, exit 3). The second call used the same query, and the DSH host answered it from its own cache: "This Recall query already ran. The Host replayed its admitted evidence without another Provider query." Nexus was never asked again, so the revoked grant was never exercised. A rerun needs a different second query. Replaying evidence the model already holds discloses nothing new, but it means a disable cannot withdraw what one turn has already admitted.
+
+Credentials, five attempts before this one. The `dsh-headless` bundle disables the `credentials`, `authorization` and `deepseek-account` rows, so a headless run sees only environment variables: no stored key, no ChatGPT sign-in, no DeepSeek account sign-in. The owner's exported key is rejected with a 401. The R3 profile re-enables the three rows, and the owner signed in to the DeepSeek account inside the throwaway home.
 
 ### R1, first run (28 November): two cells proven, four not established
 

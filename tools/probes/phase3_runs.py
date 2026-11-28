@@ -35,6 +35,13 @@ def owner(record: dict, *args: str) -> str:
                           env={"HOME": record["home"], "PATH": "/usr/bin:/bin"}).stdout
 
 
+def repo_status(record: dict, repo: str) -> dict:
+    """`status` for one repo, with its exit code: a disabled repo exits nonzero, which is a result here."""
+    done = subprocess.run([PY, "-I", str(LAUNCHER), "status", repo], capture_output=True, text=True,
+                          env={"HOME": record["home"], "PATH": "/usr/bin:/bin"})
+    return {"exit": done.returncode, "out": done.stdout.strip()[:300], "err": done.stderr.strip()[:300]}
+
+
 def create_fixture(base: Path) -> dict:
     out = subprocess.run([PY, "-I", str(FIXTURE), "create", str(base)], capture_output=True, text=True, check=False)
     if out.returncode:
@@ -106,8 +113,7 @@ def r3_report(r3: Path) -> int:
         "token_in_first_result": bool(order) and record["token"] in str(results.get(seen[order[0]]["callId"], {})),
         "final": next((e.get("text") for e in seen if e.get("type") == "final"), None),
         "usage": [e.get("usage") for e in seen if e.get("phase") == "step_end"],
-        "mode_now": json.loads(owner(record, "status", record["repos"]["a"]) or "{}").get("mode")
-        if (r3 / "fixture.out").exists() else None,
+        "mode_now": repo_status(record, record["repos"]["a"]),
     }
     print(json.dumps(report, indent=1))
     return 0
