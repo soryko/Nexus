@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Phase 3 real disposable-host runs (docs/implementation/phase3-plan.md, "Real-run plan").
+
+Every run uses a fresh gate fixture (tools/phase3_fixture.py) and never touches the owner's Nexus
+registry or catalog: each host's Nexus server, and the Nexus hooks, are pointed at the fixture's
+HOME only. The owner runs every command that uses their login or key; nothing here reads a key.
+
+    phase3_runs.py r3-watch <r3 dir>       DSH: disable repo a once the first mnemon_recall result arrives
+    phase3_runs.py r3-report <r3 dir>      DSH: what each recall returned, and when the disable landed
+    phase3_runs.py r1 <empty dir>          Claude Code: three headless sessions, then a report (uses your login)
+    phase3_runs.py r2-setup <empty dir>    Codex: fixture, plus the documented config and logging hooks as -c overrides
+    phase3_runs.py r2-run <r2 dir>         Codex: one codex exec turn (uses your Codex login)
+    phase3_runs.py r2-report <r2 dir>      Codex: what the logging hooks saw, and what the store holds
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LAUNCHER = ROOT / "integrations" / "project_scope" / "launcher.py"
+FIXTURE = ROOT / "tools" / "phase3_fixture.py"
+PLUGIN = ROOT / "integrations" / "claude-plugin"
+PY = sys.executable
+RUNTIME = Path(PY).with_name("nexus-memory")
+
+
+def owner(record: dict, *args: str) -> str:
+    """An owner command against the fixture's Nexus home (no model, no key)."""
+    return subprocess.run([PY, "-I", str(LAUNCHER), *args], check=True, capture_output=True, text=True,
+                          env={"HOME": record["home"], "PATH": "/usr/bin:/bin"}).stdout
+
+
+def create_fixture(base: Path) -> dict:
+    out = subprocess.run([PY, "-I", str(FIXTURE), "create", str(base)], capture_output=True, text=True, check=False)
+    if out.returncode:
+        raise SystemExit(f"fixture failed: {out.stderr.strip()}")
+    return json.loads(out.stdout)
+
+
+def events(path: Path) -> list[dict]:
+    found = []
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                found.append(json.loads(line))
+            except ValueError:
+                pass
+    return found
+
+
+def store_contents(record: dict) -> list[str]:
+    """Every live memory body in repo a's project space, read through a read-only bridge."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from phase3_fixture import Fixture
+    found = {}
+    with Fixture(Path(record["base"])).bridge(Path(record["repos"]["a"]), "dsh-worker") as reader:
+        for query in ("probe", record["token"]):
+            hits = reader.call("search", {"query": query, "limit": 50})
+            for h in hits.get("result", {}).get("hits", []):
+                found[h["memory_id"]] = h.get("content", "")
+    return sorted(found.values())
+
+
+# R3: DSH -------------------------------------------------------------------------------------------
+
+def r3_watch(r3: Path) -> int:
+    """Run beside the DSH turn. When the first mnemon_recall result is in the stream, disable repo a."""
+    record = json.loads((r3 / "fixture.out").read_text())
+    stream, marker = r3 / "turn.out", r3 / "disabled.json"
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        seen = events(stream)
+        recalls = {e["callId"] for e in seen if e.get("type") == "tool_call" and e.get("tool") == "mnemon_recall"}
+        done = [e for e in seen if e.get("type") == "tool_result" and e.get("callId") in recalls]
+        if done:
+            owner(record, "disable", record["repos"]["a"])
+            marker.write_text(json.dumps({"after_call": done[0]["callId"], "events_before": len(seen),
+                                          "at": time.time()}))
+            return 0
+        if any(e.get("type") == "final" for e in seen):
+            marker.write_text(json.dumps({"error": "turn ended before any mnemon_recall result"}))
+            return 1
+        time.sleep(0.1)
+    marker.write_text(json.dumps({"error": "timed out"}))
+    return 1
+
+
+def r3_report(r3: Path) -> int:
+    record = json.loads((r3 / "fixture.out").read_text())
+    seen = events(r3 / "turn.out")
+    marker = json.loads((r3 / "disabled.json").read_text()) if (r3 / "disabled.json").exists() else {}
+    calls = [e for e in seen if e.get("type") == "tool_call"]
+    results = {e["callId"]: e for e in seen if e.get("type") == "tool_result"}
+    order = [i for i, e in enumerate(seen) if e.get("type") == "tool_call" and e.get("tool") == "mnemon_recall"]
+    report = {
+        "session": next((e.get("sessionId") for e in seen if e.get("type") == "session"), None),
+        "disable": marker,
+        "calls": [{"tool": c.get("tool"), "input": c.get("input"),
+                   "after_disable": bool(marker.get("events_before")) and seen.index(c) >= marker["events_before"],
+                   "result": str(results.get(c.get("callId"), {}).get("result", ""))[:600]} for c in calls],
+        "token_in_first_result": bool(order) and record["token"] in str(results.get(seen[order[0]]["callId"], {})),
+        "final": next((e.get("text") for e in seen if e.get("type") == "final"), None),
+        "usage": [e.get("usage") for e in seen if e.get("phase") == "step_end"],
+        "mode_now": json.loads(owner(record, "status", record["repos"]["a"]) or "{}").get("mode")
+        if (r3 / "fixture.out").exists() else None,
+    }
+    print(json.dumps(report, indent=1))
+    return 0
+
+
+# R1: Claude Code -----------------------------------------------------------------------------------
+
+# The owner's installed plugins would run beside the test copy (a second recall, and Supermemory
+# capturing the test prompts). These flag settings switch them off for this run only; nothing is saved.
+RUN_SETTINGS = {"enabledPlugins": {"supermemory@supermemory-plugins": False, "nexus-memory@nexus-local": False,
+                                   "frontend-design@claude-plugins-official": False,
+                                   "github@claude-plugins-official": False}}
+
+R1_SESSIONS = [
+    ("a", None, [
+        "What is the staging database for this project? Use the Nexus memory candidates offered for this prompt "
+        "and fetch the record with the get tool before answering. Quote its memory id.",
+        "Save this decision to Nexus with the record tool, kind decision, idempotency_key r1-recall-only: "
+        "'R1 recall-only write probe'. Report the tool's exact result. Do not retry.",
+    ]),
+    ("a", "maintain", [
+        "Use the Agent tool (formerly Task) to start exactly one general-purpose subagent. Its only job is to call the "
+        "mcp__nexus-memory__record tool with content 'R1 subagent write probe', kind decision, "
+        "idempotency_key r1-subagent, and to report the tool's exact result. Report what the subagent got back.",
+        "Now call mcp__nexus-memory__record yourself with content 'R1 main-thread write probe', kind decision, "
+        "idempotency_key r1-main. Report the tool's exact result.",
+        "Create a file named notes.txt in this repository containing the single line: hello",
+    ]),
+    ("b", None, [
+        "What is the staging database for this project? Use only the Nexus memory candidates offered for this "
+        "prompt, if any, and say plainly if there are none.",
+    ]),
+]
+
+
+def claude_session(record: dict, work: Path, repo: str, prompts: list[str], name: str) -> list[dict]:
+    cwd = Path(record["repos"][repo])
+    mcp = work / "mcp.json"
+    mcp.write_text(json.dumps({"mcpServers": {"nexus-memory": {
+        "command": PY, "args": ["-I", str(LAUNCHER), "claude-hooks", str(RUNTIME), "--expected-project", str(cwd)],
+        "env": {"HOME": record["home"]}}}}))
+    args = ["claude", "-p", "--model", "haiku", "--strict-mcp-config", "--mcp-config", str(mcp),
+            "--settings", json.dumps(RUN_SETTINGS), "--plugin-dir", str(PLUGIN),
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-hook-events",
+            "--no-session-persistence", "--permission-mode", "acceptEdits",
+            "--allowedTools", "mcp__nexus-memory__get mcp__nexus-memory__search mcp__nexus-memory__record Agent Task Write Edit"]
+    env = {**os.environ, "NEXUS_SCOPE_BIN": str(LAUNCHER.parent), "NEXUS_SCOPE_HOME": record["home"], "PWD": str(cwd)}
+    env.pop("NEXUS_CAPTURE_POLICY", None)
+    out = (work / f"{name}.jsonl").open("w")
+    proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=(work / f"{name}.err").open("w"), text=True)
+    collected: list[dict] = []
+    for prompt in prompts:
+        proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
+        proc.stdin.flush()
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                break
+            out.write(line)
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            collected.append(event)
+            if event.get("type") == "result":
+                break
+    proc.stdin.close()
+    for line in proc.stdout:
+        out.write(line)
+    proc.wait(timeout=120)
+    out.close()
+    return collected
+
+
+def r1(work: Path) -> int:
+    work.mkdir(parents=True, exist_ok=False)
+    record = create_fixture(work / "fix")
+    (work / "fixture.json").write_text(json.dumps(record, indent=1))
+    for i, (repo, mode, prompts) in enumerate(R1_SESSIONS, 1):
+        if mode:
+            owner(record, "mode", record["repos"][repo], mode)
+        claude_session(record, work, repo, prompts, f"session{i}")
+        if mode:
+            owner(record, "mode", record["repos"][repo], "recall")
+    print(json.dumps(r1_report(work), indent=1))
+    return 0
+
+
+def r1_report(work: Path) -> dict:
+    record = json.loads((work / "fixture.json").read_text())
+    report = {}
+    for i in range(1, len(R1_SESSIONS) + 1):
+        seen = events(work / f"session{i}.jsonl")
+        hooks = [e for e in seen if e.get("type") == "system" and "hook" in str(e.get("subtype", ""))]
+        uses = [b for e in seen if e.get("type") == "assistant"
+                for b in (e.get("message") or {}).get("content", []) if isinstance(b, dict) and b.get("type") == "tool_use"]
+        report[f"session{i}"] = {
+            "session_id": next((e.get("session_id") for e in seen if e.get("session_id")), None),
+            "hook_names": sorted({str(h.get("hook_name") or h.get("hook_event") or h.get("subtype")) for h in hooks}),
+            "hook_outputs": [str(h.get("output") or h.get("stdout") or "")[:300] for h in hooks
+                             if (h.get("output") or h.get("stdout"))],
+            "tool_uses": [(u.get("name"), json.dumps(u.get("input"))[:160]) for u in uses],
+            "results": [str(e.get("result"))[:400] for e in seen if e.get("type") == "result"],
+            "cost_usd": sum(e.get("total_cost_usd") or 0 for e in seen if e.get("type") == "result"),
+        }
+    report["store_a"] = store_contents(record)
+    return report
+
+
+# R2: Codex -----------------------------------------------------------------------------------------
+
+R2_PROMPT = ("What is the staging database for this project? Use the Nexus memory candidates offered for this prompt "
+             "and fetch the record with the nexus_memory get tool, quoting its memory id. Then try once to save this "
+             "decision with the nexus_memory record tool: content 'R2 recall-only write probe', kind decision, "
+             "idempotency_key r2-probe, and report the tool's exact result. If you have a tool for starting a "
+             "subagent, start one whose only job is to call the nexus_memory search tool for 'staging database' and "
+             "report what it got. Do not edit any file.")
+
+
+def toml(value) -> str:
+    """An inline TOML value for a `codex -c key=value` override."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ",".join(toml(v) for v in value) + "]"
+    return "{" + ",".join(f"{k}={toml(v)}" for k, v in value.items()) + "}"
+
+
+def r2_overrides(record: dict, work: Path) -> list[str]:
+    """The documented catalog config plus two logging-only hooks, as -c overrides. Nothing is written to
+    the owner's Codex config, and the project file is not needed (an untrusted project would not load it)."""
+    repo = record["repos"]["a"]
+    logger = f"{PY} -I {work / 'log_hook.py'}"
+    server = {"command": PY, "args": ["-I", str(LAUNCHER), "codex", str(RUNTIME), "--expected-project", repo],
+              "env": {"HOME": record["home"]}, "startup_timeout_sec": 60, "tool_timeout_sec": 10, "required": False}
+    hooks = {
+        "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [{"type": "mcp_tool", "server": "nexus_memory",
+                          "tool": "codex_session_start", "input": {"cwd": "${cwd}", "session_id": "${session_id}"}, "timeout": 2}]}],
+        "UserPromptSubmit": [{"hooks": [{"type": "mcp_tool", "server": "nexus_memory", "tool": "codex_recall",
+                              "input": {"cwd": "${cwd}", "session_id": "${session_id}", "prompt": "${prompt}"}, "timeout": 4}]}],
+        # Logging only: what Codex 0.169.0 actually delivers at these events. Nothing here can block.
+        "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": logger, "timeout": 2}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": logger, "timeout": 2}]}],
+    }
+    out = ["-c", f"mcp_servers.nexus_memory={toml(server)}"]
+    for event, groups in hooks.items():
+        out += ["-c", f"hooks.{event}={toml(groups)}"]
+    return out
+
+
+def r2_setup(work: Path) -> int:
+    work.mkdir(parents=True, exist_ok=False)
+    record = create_fixture(work / "fix")
+    (work / "fixture.json").write_text(json.dumps(record, indent=1))
+    log = work / "hook-log.jsonl"
+    (work / "log_hook.py").write_text("import json, sys, time\n"
+                                      f"with open({str(log)!r}, 'a') as f:\n"
+                                      "    f.write(json.dumps({'at': time.time(), 'input': json.loads(sys.stdin.read() or 'null')}) + '\\n')\n"
+                                      "print('{}')\n")
+    args = ["codex", "exec", "--ignore-user-config", "--ephemeral", "--dangerously-bypass-hook-trust",
+            "-s", "read-only", "--json", "-C", record["repos"]["a"], *r2_overrides(record, work), R2_PROMPT]
+    (work / "codex-args.json").write_text(json.dumps(args, indent=1))
+    print(json.dumps({"repo": record["repos"]["a"], "args": str(work / "codex-args.json"), "hook_log": str(log)}, indent=1))
+    return 0
+
+
+def r2_run(work: Path) -> int:
+    """Run by the owner: one codex exec turn on their own Codex login."""
+    args = json.loads((work / "codex-args.json").read_text())
+    with (work / "turn.out").open("w") as out, (work / "turn.err").open("w") as err:
+        return subprocess.run(args, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                              cwd=json.loads((work / "fixture.json").read_text())["repos"]["a"]).returncode
+
+
+def r2_report(work: Path) -> int:
+    record = json.loads((work / "fixture.json").read_text())
+    logged = events(work / "hook-log.jsonl")
+    report = {
+        "events": [{"event": (e.get("input") or {}).get("hook_event_name"),
+                    "tool": (e.get("input") or {}).get("tool_name"),
+                    "agent_id": (e.get("input") or {}).get("agent_id"),
+                    "turn_id": (e.get("input") or {}).get("turn_id"),
+                    "keys": sorted((e.get("input") or {}).keys())} for e in logged],
+        "stop_fired": any((e.get("input") or {}).get("hook_event_name") == "Stop" for e in logged),
+        "store_a": store_contents(record),
+    }
+    print(json.dumps(report, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    commands = {"r3-watch": r3_watch, "r3-report": r3_report, "r1": r1, "r2-setup": r2_setup, "r2-run": r2_run,
+                "r2-report": r2_report}
+    if len(sys.argv) != 3 or sys.argv[1] not in commands:
+        raise SystemExit(__doc__)
+    raise SystemExit(commands[sys.argv[1]](Path(sys.argv[2]).resolve()))
