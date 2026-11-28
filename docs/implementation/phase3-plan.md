@@ -33,12 +33,12 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
 | Recall per prompt, catalog repo | T | T | T | T |
-| Recall within the 4 s ceiling | – (2 s cap) | – (2 s documented) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
+| Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | – (2 s documented) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | T | T | T | T |
 | Explicit owner save (maintain) | T | T | T | **R** (`nexus_remember`) |
 | Save refused in recall-only | T | T | T | T |
-| Subagent / worker cannot save | – | – (unknown) | T (root only on equal ids, no parent id) | T |
-| Completion / Stop event | – on catalog | – (unproven) | T (no receipt) | n/a |
+| Subagent / worker cannot save | T (host guard on `agent_id`) | – (unknown) | T (root only on equal ids, no parent id) | T |
+| Completion / Stop event | T (catalog: maintain only) | – (unproven) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | T (no reason shown) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
@@ -78,3 +78,16 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
   - A regression test keeps both SDKs out of the hook process.
 - **Open: catalog growth.** Each recall leaves a delegated session row in the catalog, 26 after one measurement round. The rows are never cleaned up.
 - **Deferred: Stop receipt.** Two things are unknown: which Stop-hook output field Antigravity renders to the user, and a committed-write record to report from (the transcript only shows that a tool was called). Both need a real-host probe.
+
+**28 November, Claude Code.** Tests run against the gate fixture with the repo's own resolver. Nothing has run in a real Claude session yet.
+- **Ceiling:** recall is capped at 4 s and the Stop check at 4 s (from 5). SessionStart and the per-tool hooks stay at 2 s. A test keeps every hook at or under 4 s.
+- **Catalog repos:** `scope.py` now resolves catalog repos when the installed resolver supports them. It falls back to the legacy call otherwise, which is the case on this machine: the installed resolver predates the catalog, so nothing changes here until it is reinstalled.
+- **Mode check:** the hooks read the repo's mode from its catalog row, read-only, without opening memory.
+  - SessionStart gives the write cue only in maintain mode. In recall-only mode, or when the row cannot be read, it gives the engine's recall-only cue. A repo that is off gets nothing.
+  - The Stop check nudges a catalog repo only in maintain mode. Its once-per-prompt state sits beside the catalog, one file per repo.
+- **Subagents:** Claude Code 2.1.318 puts `agent_id` in hook input only inside a subagent (its bundled hook-input schema says so). Every session of a repo shares one server and one root grant, so only the host can tell them apart.
+  - A new PreToolUse command hook, `subagent_guard.py`, lets a subagent call only the listed read tools. Any other Nexus tool is denied, including one added later, and so is input the hook cannot read.
+  - It is a command hook because it needs the whole input: how an `mcp_tool` hook's `${agent_id}` renders when the field is absent could not be found in the bundle.
+  - This is host enforcement only: a Claude Code build that renamed the field would let subagents write. A real subagent run is still needed to mark this R.
+- **Checks:** 21 new tests. Each of nine mutations (no catalog resolution, unreadable catalog treated as maintain, mode ignored, recall given the write cue, off not silent, Stop ignoring mode, guard always allowing, guard as a deny-list, unreadable input allowed) fails at least one test. The full suite passes: 1,007 passed, 4 skipped, 1 expected failure.
+- **Cost (measured, macOS, 20 runs after 2 warm-ups, system Python 3.14.7):** SessionStart on a catalog repo median 181 ms, p95 247 ms. The subagent guard median 67 ms, p95 85 ms, on each Nexus tool call.
