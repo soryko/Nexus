@@ -33,12 +33,12 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
 | Recall per prompt, catalog repo | T | T | T | T |
-| Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | – (2 s documented) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
+| Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | T | T | T | T |
 | Explicit owner save (maintain) | T | T | T | **R** (`nexus_remember`) |
 | Save refused in recall-only | T | T | T | T |
-| Subagent / worker cannot save | T (host guard on `agent_id`) | – (unknown) | T (root only on equal ids, no parent id) | T |
-| Completion / Stop event | T (catalog: maintain only) | – (unproven) | T (no receipt) | n/a |
+| Subagent / worker cannot save | T (host guard on `agent_id`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
+| Completion / Stop event | T (catalog: maintain only) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | T (no reason shown) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
@@ -91,3 +91,16 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
   - This is host enforcement only: a Claude Code build that renamed the field would let subagents write. A real subagent run is still needed to mark this R.
 - **Checks:** 21 new tests. Each of nine mutations (no catalog resolution, unreadable catalog treated as maintain, mode ignored, recall given the write cue, off not silent, Stop ignoring mode, guard always allowing, guard as a deny-list, unreadable input allowed) fails at least one test. The full suite passes: 1,007 passed, 4 skipped, 1 expected failure.
 - **Cost (measured, macOS, 20 runs after 2 warm-ups, system Python 3.14.7):** SessionStart on a catalog repo median 181 ms, p95 247 ms. The subagent guard median 67 ms, p95 85 ms, on each Nexus tool call.
+
+**28 November, Codex CLI 0.169.0.** Nothing has run in a real Codex session.
+- **Catalog launch:** `docs/codex-desktop.md` now documents the launcher-based config for a catalog repo (`launcher.py codex <runtime> --expected-project <repo>`), with recall at 4 s.
+  - `tests/transport/test_codex_catalog_launch.py` runs exactly that launch over MCP stdio against the gate fixture.
+  - Recall-only: repo a gets the recall-only cue, recall offers the seeded record's ID without its text, search finds it, a write is refused, and each launch consumes its grant.
+  - Maintain: the same write succeeds, which shows the earlier refusal came from the mode. Repo b sees nothing in either mode.
+  - A third test keeps the documented TOML equal to the tested launch, and keeps every documented hook at 4 s or less. Setting the doc's recall timeout back to 2 s fails it.
+- **Probe (offline, the 0.169.0 binary's embedded hook schemas):**
+  - Codex declares a `Stop` command hook. Its input carries `turn_id`, `last_assistant_message`, `stop_hook_active` and a transcript path, and its output may block with a reason.
+  - `PreToolUse` and `UserPromptSubmit` input carry an optional `agent_id` and `agent_type`, as Claude Code's does.
+  - Declared is not delivered. Neither has been seen in a real session.
+- **Decision for now:** automatic maintenance is unavailable on Codex, and the doc says so. A Codex Stop hook needs, first, a real run showing that `Stop` fires and what its transcript holds (Codex rollouts are compressed). Until a guard is wired and proven, the doc advises keeping a repo at recall-only while Codex subagents work in it, because every session shares one root grant.
+- **Checks:** full suite 1,010 passed, 4 skipped, 1 expected failure.
