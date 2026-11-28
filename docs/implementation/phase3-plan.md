@@ -39,7 +39,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Save refused in recall-only | T | T | T | T |
 | Subagent / worker cannot save | T (host guard on `agent_id`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
 | Completion / Stop event | T (catalog: maintain only) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
-| Disable reaches an open session | T | T | T | T (no reason shown) |
+| Disable reaches an open session | T | T | T | T (reason shown on the Evidence) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
 ## Work, in order
@@ -104,3 +104,13 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
   - Declared is not delivered. Neither has been seen in a real session.
 - **Decision for now:** automatic maintenance is unavailable on Codex, and the doc says so. A Codex Stop hook needs, first, a real run showing that `Stop` fires and what its transcript holds (Codex rollouts are compressed). Until a guard is wired and proven, the doc advises keeping a repo at recall-only while Codex subagents work in it, because every session shares one root grant.
 - **Checks:** full suite 1,010 passed, 4 skipped, 1 expected failure.
+
+**28 November, DSH.** No model was called.
+- **Correction to Phase 2:** the reason for a disabled repo was never swallowed. The Phase 2 disable test read only the result's items.
+  - The Source's Evidence also carries `unavailable: "Nexus memory: unavailable: grant_revoked"`: Memory Spaces turns a failed provider read into that line.
+  - mnemon 0.5.50's `recall` passes `unavailable` on in its result (`lib/index.js:12785`). The reason reached that point as a bare code.
+  - Whether DSH shows that line to the model as it stands is unproven until a real recall turn.
+- **Fix:** the provider's read paths (`search`, `get`) now explain `grant_revoked`. The session no longer has access, its owner turned Nexus off or withdrew its folder, and re-enabling needs a new session. The code stays at the end of the message. Saves keep the bare code, which callers match on.
+- **Test:** the disable scenario now asserts the readable line, and asserts that no `unavailable` line appears before the disable. Removing the mapping fails it, and the failure shows the Phase 2 output, the bare `grant_revoked`.
+- **Checks:** all six provider checks pass (typecheck, build, 19 SDK and conformance tests, packed, loader, 8 writer tests). No Python file changed since the last full suite run (1,010 passed).
+- **Still open:** one real DSH recall turn, which needs your approval and a cost estimate.

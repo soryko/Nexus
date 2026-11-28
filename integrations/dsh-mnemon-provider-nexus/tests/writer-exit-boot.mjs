@@ -50,9 +50,11 @@ try {
     if(scenario==='disable'){
       results.before=await source.save('root','Decision before the owner disabled the repo')
       results.enabledSearch=await source.search('Decision')            // opens the read session first
+      results.enabledQuery=await source.query('Decision')
       owner('disable',workspace)
       results.disabledSave=await source.save('root','saved while disabled')
       results.disabledSearch=await source.search('Decision')
+      results.disabledQuery=await source.query('Decision')
       owner('enable',workspace);owner('mode',workspace,'maintain')
       results.reenabledSave=await source.save('root','saved by the old session after re-enable')
     }

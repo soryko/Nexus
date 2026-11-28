@@ -6,6 +6,13 @@ export interface Config {audience?:'single-project'|'isolated-writer'|'mixed'; e
 // Only the host child configuration can attest to the profile inventory. Never use body settings.
 export const writer=(config:Config)=>(config.audience==='single-project'||config.audience==='isolated-writer') &&
  Array.isArray(config.enabledSources)&&config.enabledSources.length===1&&typeof config.enabledSources[0]==='string'&&!!config.enabledSources[0].trim()&&Object.keys(config.bindings??{}).length===1
+// Memory Spaces turns a failed read into "<space>: unavailable: <message>" on the Evidence, and
+// mnemon's recall passes that line to the model. A bare code does not say why recall went quiet,
+// so a session whose access was withdrawn says what happened. The code stays at the end.
+const READ_REASONS:Record<string,string>={
+ grant_revoked:'this session no longer has access to the repo. Its owner turned Nexus off for it or withdrew its folder, and re-enabling needs a new session (grant_revoked)',
+}
+export const readFailure=(e:unknown)=>e instanceof Error&&Object.hasOwn(READ_REASONS,e.message)?Error(READ_REASONS[e.message]):e
 export function adapter(ctx:MemorySpaceProviderRuntimeContext,config:Config):MemoryProviderAdapter {
  const authority=ctx.memorySpaces??ctx.memoryBodies
  type Session={client:Client,journal?:Journal,recovery:Promise<unknown>,start:Promise<void>,binding:Binding}
@@ -50,8 +57,8 @@ export function adapter(ctx:MemorySpaceProviderRuntimeContext,config:Config):Mem
  const unsupported=async()=>{throw Error('unsupported capability')}
  return {id:ctx.manifest.typeId,scoreSemantics:{kind:'provider-native'},graph:unsupported,list:unsupported,
    async status(body,signal){await (await session(body)).client.call('status',{},undefined,signal);return {healthy:true}},
-   async get(body,id,signal){try{const {client,binding}=await session(body);return insight(await client.call('get',{memory_id:id},undefined,signal),binding.atlasOrigin)}catch(e){if(e instanceof Error&&e.message==='not_found')return undefined;throw e}},
-   async search(body,req,signal){if(req.category||req.source||req.intent||(req.memoryBodyIds&&!req.memoryBodyIds.includes(body.id)))throw Error('unsupported filter');const {client,binding}=await session(body);const page=await client.call('search',{query:req.query,limit:req.limit??10},undefined,signal);return {results:page.hits.map((hit:any)=>({...insight(hit,binding.atlasOrigin),score:hit.lexical_rank??undefined,matchedVia:'lexical'}))}},
+   async get(body,id,signal){try{const {client,binding}=await session(body);return insight(await client.call('get',{memory_id:id},undefined,signal),binding.atlasOrigin)}catch(e){if(e instanceof Error&&e.message==='not_found')return undefined;throw readFailure(e)}},
+   async search(body,req,signal){if(req.category||req.source||req.intent||(req.memoryBodyIds&&!req.memoryBodyIds.includes(body.id)))throw Error('unsupported filter');try{const {client,binding}=await session(body);const page=await client.call('search',{query:req.query,limit:req.limit??10},undefined,signal);return {results:page.hits.map((hit:any)=>({...insight(hit,binding.atlasOrigin),score:hit.lexical_rank??undefined,matchedVia:'lexical'}))}}catch(e){throw readFailure(e)}},
    async remember(body,req,signal){const write=remember(body,req,signal);writes.add(write);try{return await write}finally{writes.delete(write)}},
    async dispose(){disposed=true;for(const s of sessions.values())s.client.dispose();await Promise.allSettled([...writes,...[...sessions.values()].map(s=>s.recovery)]);await Promise.allSettled([...sessions.values()].filter(s=>s.journal).map(s=>recover(s.binding,s.journal!)));sessions.clear()}
  }
