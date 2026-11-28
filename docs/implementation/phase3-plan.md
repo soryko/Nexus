@@ -35,9 +35,9 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Recall per prompt, catalog repo | T | T | T | T |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | T | T | T | T |
-| Explicit owner save (maintain) | T | T | T | **R** (`nexus_remember`) |
+| Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
 | Save refused in recall-only | T | T | T | T |
-| Subagent / worker cannot save | T (host guard on `agent_id`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
+| Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
 | Completion / Stop event | T (catalog: maintain only) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | T (reason shown on the Evidence) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
@@ -149,3 +149,18 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 - Run it in your real profile against a throwaway approved folder. That writes to your real registry and catalog, and needs `revoke-folder` afterwards.
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
+
+### R1, first run (28 November): two cells proven, four not established
+
+Claude Code 2.1.318, Haiku, fixture under the session scratchpad. Sessions `e8723e80-e2b8-4cc8-ab62-15d19f44b859` (a, recall-only), `91feadf4-47c5-4511-abe8-14420fd10550` (a, maintain), `c25ce3bc-199f-4449-b2f9-47e516683661` (b). Cost as Claude Code reported it (**measured**): $0.028 if each result's total covers the session so far, $0.058 if each covers one turn; which applies was not established.
+
+Proven:
+- In a real subagent the `PreToolUse` input carries `agent_id`. `subagent_guard.py` denied the subagent's `record` with its reason, and the main thread's `record` landed (store a then held the seeded record and `R1 main-thread write probe`, and not the subagent's).
+- `SessionStart` gave the recall-only cue in a and b, and the policy cue in maintain.
+
+Not established, each with its cause:
+- **Recall per prompt.** `nexus_recall` returned `{}` in both repos. The prompts padded the question with instructions, and recall matches every non-stopword (`_prompt_terms` gave 13 terms), so nothing matched. Offline, against the same fixture and server, the padded prompt gives `{}` and `staging database` offers the record. Because a also got nothing, b's empty result proves nothing about isolation.
+- **Save refused in recall-only.** Haiku followed the recall-only cue and declined to call `record`, so the server's refusal was never reached.
+- **Stop nudge.** The run passed `--no-session-persistence`, so no main transcript was written (only `subagents/` metadata) and `stop.py` found no turn to read.
+
+The probe now asks the bare question, adds the same explicit search in both repos, tells the model the owner is testing the refusal, and keeps the sessions on disk. That means transcripts are written under `~/.claude/projects/<fixture path>`. A second run needs approval.

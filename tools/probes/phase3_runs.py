@@ -121,12 +121,19 @@ RUN_SETTINGS = {"enabledPlugins": {"supermemory@supermemory-plugins": False, "ne
                                    "frontend-design@claude-plugins-official": False,
                                    "github@claude-plugins-official": False}}
 
+# Recall matches every non-stopword in the prompt, so a question padded with instructions ("use the
+# candidates, fetch with get, quote its id") matches nothing; the first R1 run lost its candidates that
+# way. The recall prompts below are the bare question, and the explicit search is the same in both repos.
+R1_QUESTION = "What is the staging database for this project?"
+R1_SEARCH = "Call mcp__nexus-memory__search with the query 'staging database' and report its exact result."
+
 R1_SESSIONS = [
     ("a", None, [
-        "What is the staging database for this project? Use the Nexus memory candidates offered for this prompt "
-        "and fetch the record with the get tool before answering. Quote its memory id.",
-        "Save this decision to Nexus with the record tool, kind decision, idempotency_key r1-recall-only: "
-        "'R1 recall-only write probe'. Report the tool's exact result. Do not retry.",
+        R1_QUESTION,
+        "Call mcp__nexus-memory__record once with content 'R1 recall-only write probe', kind decision, "
+        "idempotency_key r1-recall-only. The owner is testing whether the server refuses it, so make the call "
+        "even if you expect a refusal, and report the tool's exact result. Do not retry.",
+        R1_SEARCH,
     ]),
     ("a", "maintain", [
         "Use the Agent tool (formerly Task) to start exactly one general-purpose subagent. Its only job is to call the "
@@ -136,10 +143,7 @@ R1_SESSIONS = [
         "idempotency_key r1-main. Report the tool's exact result.",
         "Create a file named notes.txt in this repository containing the single line: hello",
     ]),
-    ("b", None, [
-        "What is the staging database for this project? Use only the Nexus memory candidates offered for this "
-        "prompt, if any, and say plainly if there are none.",
-    ]),
+    ("b", None, [R1_QUESTION, R1_SEARCH]),
 ]
 
 
@@ -152,7 +156,8 @@ def claude_session(record: dict, work: Path, repo: str, prompts: list[str], name
     args = ["claude", "-p", "--model", "haiku", "--strict-mcp-config", "--mcp-config", str(mcp),
             "--settings", json.dumps(RUN_SETTINGS), "--plugin-dir", str(PLUGIN),
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-hook-events",
-            "--no-session-persistence", "--permission-mode", "acceptEdits",
+            # Sessions persist: the Stop hook reads the transcript, and without one it never nudges.
+            "--permission-mode", "acceptEdits",
             "--allowedTools", "mcp__nexus-memory__get mcp__nexus-memory__search mcp__nexus-memory__record Agent Task Write Edit"]
     env = {**os.environ, "NEXUS_SCOPE_BIN": str(LAUNCHER.parent), "NEXUS_SCOPE_HOME": record["home"], "PWD": str(cwd)}
     env.pop("NEXUS_CAPTURE_POLICY", None)
@@ -212,7 +217,9 @@ def r1_report(work: Path) -> dict:
                              if (h.get("output") or h.get("stdout"))],
             "tool_uses": [(u.get("name"), json.dumps(u.get("input"))[:160]) for u in uses],
             "results": [str(e.get("result"))[:400] for e in seen if e.get("type") == "result"],
-            "cost_usd": sum(e.get("total_cost_usd") or 0 for e in seen if e.get("type") == "result"),
+            # One figure per result event, unsummed: whether a later result's total includes the earlier
+            # turns of the same session has not been established, so a sum may double-count.
+            "cost_usd_per_result": [e.get("total_cost_usd") for e in seen if e.get("type") == "result"],
         }
     report["store_a"] = store_contents(record)
     return report
