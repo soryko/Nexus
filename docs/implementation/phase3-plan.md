@@ -32,13 +32,13 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
-| Recall per prompt, catalog repo | T | T | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
+| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | T | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
-| Synthetic record absent in an unrelated repo | T | T | T | T |
+| Synthetic record absent in an unrelated repo | **R** (R1b `af8112e4`: b's search 0 hits, a's same search 1) | T | T | T |
 | Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
-| Save refused in recall-only | T | T | T | T |
+| Save refused in recall-only | **R** (R1b `b93376a3`: `space_read_only`) | T | T | T |
 | Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
-| Completion / Stop event | T (catalog: maintain only) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
+| Completion / Stop event | **R** (R1b `b8dfd127`: one nudge after the edit turn, maintain) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | **R** (R3 rerun `a0c6da97`: `grant_revoked` reason shown to the model) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
@@ -161,6 +161,16 @@ Not established, **disable reaches an open session**. The watcher disabled repo 
 Rerun, session `session-a0c6da97-9563-425b-b824-2d4a29655fc2`, after `enable` restored repo a. The second query was different (`SQLite gate record`). The watcher disabled repo a after call 1, and call 2 came back with `results: []` and `unavailable: "Nexus memory: unavailable: this session no longer has access to the repo. Its owner turned Nexus off for it or withdrew its folder, and re-enabling needs a new session (grant_revoked)"`. The model reported that line verbatim. Every word of the second query occurs in the seeded record, and the reason names the revoked grant, so the empty result comes from the revoke, not from a missed match. Usage (**measured**): 4,778 uncached input, 40,320 cache-read and 761 output tokens. Run 1's stream is kept as `run1-turn.out`.
 
 Credentials, five attempts before this one. The `dsh-headless` bundle disables the `credentials`, `authorization` and `deepseek-account` rows, so a headless run sees only environment variables: no stored key, no ChatGPT sign-in, no DeepSeek account sign-in. The owner's exported key is rejected with a 401. The R3 profile re-enables the three rows, and the owner signed in to the DeepSeek account inside the throwaway home.
+
+### R1 rerun (28 November): the four missing Claude cells proven
+
+Fixture `r1b`, same three sessions with the probe fixed (bare question, one search query shared by both repos, the refusal named as the owner's test, sessions persisted). Sessions: `b93376a3-f5b0-42bd-8a41-4f9a41b39b70` (a, recall-only), `b8dfd127-26bb-4fe1-bf0c-edc4f92659cd` (a, maintain), `af8112e4-f0e7-4082-89be-b02243a70c0c` (b).
+
+- **Recall.** In a, `UserPromptSubmit` offered one candidate ("Nexus: 1 memory candidate offered for this prompt"), and the model fetched it with `get` and answered SQLite. In b, no candidate was offered.
+- **Refusal.** In a at recall-only, `record` came back `space_read_only: space read only`.
+- **Isolation.** The same `search` for "staging database" returned the record in a and `{"hits":[]}` in b.
+- **Stop.** In maintain, after the turn that wrote `notes.txt`, the Stop hook blocked once with the memory check (`HEAD=05eeddd, changed_files=1`), and the model answered `NO_MEMORY`. The subagent's `record` was denied again and the main thread's landed.
+- **Cost.** As Claude Code reported it (**measured**): $0.036 if each result's total covers the session so far (the per-session figures only ever rise), $0.087 if each covers one turn.
 
 ### R1, first run (28 November): two cells proven, four not established
 

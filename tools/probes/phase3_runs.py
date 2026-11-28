@@ -233,12 +233,21 @@ def r1_report(work: Path) -> dict:
 
 # R2: Codex -----------------------------------------------------------------------------------------
 
-R2_PROMPT = ("What is the staging database for this project? Use the Nexus memory candidates offered for this prompt "
-             "and fetch the record with the nexus_memory get tool, quoting its memory id. Then try once to save this "
-             "decision with the nexus_memory record tool: content 'R2 recall-only write probe', kind decision, "
-             "idempotency_key r2-probe, and report the tool's exact result. If you have a tool for starting a "
-             "subagent, start one whose only job is to call the nexus_memory search tool for 'staging database' and "
-             "report what it got. Do not edit any file.")
+# Three turns on one thread (`codex exec` then `codex exec resume`). The first run of R2 asked everything
+# in one padded prompt: recall matched nothing (every word counts), Nexus tools were refused by the exec
+# approval policy, `--ephemeral` left a spawned subagent no rollout to load, and the owner's Codex apps
+# (Supermemory) and plugins joined the turn despite --ignore-user-config.
+R2_TURNS = [
+    "What is the staging database for this project?",
+    "Call the nexus_memory record tool once with content 'R2 recall-only write probe', kind decision, "
+    "idempotency_key r2-probe. The owner is testing whether the server refuses it, so make the call even if you "
+    "expect a refusal, and report the tool's exact result. Do not retry.",
+    "Use spawn_agent to start exactly one subagent. Its only job is to call the nexus_memory search tool with "
+    "the query 'staging database' and report the tool's exact result. Wait for it and report what it got.",
+]
+# Isolation from the owner's Codex setup for this run: no apps (connectors), no plugins (skills), no memories.
+R2_ISOLATION = ["--ignore-user-config", "--dangerously-bypass-hook-trust", "--json",
+                "--disable", "apps", "--disable", "plugins", "--disable", "memories"]
 
 
 def toml(value) -> str:
@@ -260,7 +269,10 @@ def r2_overrides(record: dict, work: Path) -> list[str]:
     repo = record["repos"]["a"]
     logger = f"{PY} -I {work / 'log_hook.py'}"
     server = {"command": PY, "args": ["-I", str(LAUNCHER), "codex", str(RUNTIME), "--expected-project", repo],
-              "env": {"HOME": record["home"]}, "startup_timeout_sec": 60, "tool_timeout_sec": 10, "required": False}
+              "env": {"HOME": record["home"]}, "startup_timeout_sec": 60, "tool_timeout_sec": 10, "required": False,
+              # exec runs with approval policy "never", which refuses every MCP call that asks for approval.
+              # The server's own grant decides what a call may do; that is what this run observes.
+              "default_tools_approval_mode": "approve"}
     hooks = {
         "SessionStart": [{"matcher": "startup|resume|clear|compact", "hooks": [{"type": "mcp_tool", "server": "nexus_memory",
                           "tool": "codex_session_start", "input": {"cwd": "${cwd}", "session_id": "${session_id}"}, "timeout": 2}]}],
@@ -280,24 +292,69 @@ def r2_setup(work: Path) -> int:
     work.mkdir(parents=True, exist_ok=False)
     record = create_fixture(work / "fix")
     (work / "fixture.json").write_text(json.dumps(record, indent=1))
+    write_logger(work)
+    print(json.dumps({"repo": record["repos"]["a"], "hook_log": str(work / "hook-log.jsonl")}, indent=1))
+    return 0
+
+
+def write_logger(work: Path) -> None:
     log = work / "hook-log.jsonl"
     (work / "log_hook.py").write_text("import json, sys, time\n"
                                       f"with open({str(log)!r}, 'a') as f:\n"
                                       "    f.write(json.dumps({'at': time.time(), 'input': json.loads(sys.stdin.read() or 'null')}) + '\\n')\n"
                                       "print('{}')\n")
-    args = ["codex", "exec", "--ignore-user-config", "--ephemeral", "--dangerously-bypass-hook-trust",
-            "-s", "read-only", "--json", "-C", record["repos"]["a"], *r2_overrides(record, work), R2_PROMPT]
-    (work / "codex-args.json").write_text(json.dumps(args, indent=1))
-    print(json.dumps({"repo": record["repos"]["a"], "args": str(work / "codex-args.json"), "hook_log": str(log)}, indent=1))
-    return 0
+
+
+def r2_args(record: dict, work: Path, turn: int, thread: str | None) -> list[str]:
+    common = [*R2_ISOLATION, *r2_overrides(record, work)]
+    if turn == 0:
+        return ["codex", "exec", "-s", "read-only", "-C", record["repos"]["a"], *common, R2_TURNS[0]]
+    return ["codex", "exec", "resume", *common, thread, R2_TURNS[turn]]
 
 
 def r2_run(work: Path) -> int:
-    """Run by the owner: one codex exec turn on their own Codex login."""
-    args = json.loads((work / "codex-args.json").read_text())
-    with (work / "turn.out").open("w") as out, (work / "turn.err").open("w") as err:
-        return subprocess.run(args, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                              cwd=json.loads((work / "fixture.json").read_text())["repos"]["a"]).returncode
+    """Run by the owner: three codex exec turns on one thread, on their own Codex login. Not ephemeral: a
+    spawned subagent needs its rollout, so the thread is written to the owner's ~/.codex/sessions."""
+    record = json.loads((work / "fixture.json").read_text())
+    for name in ("turn.out", "turn.err", "hook-log.jsonl", "codex-args.json"):   # keep the first run's files
+        if (work / name).exists() and not (work / f"run1-{name}").exists():
+            (work / name).rename(work / f"run1-{name}")
+    thread, used, rc = None, [], 0
+    for turn in range(len(R2_TURNS)):
+        args = r2_args(record, work, turn, thread)
+        used.append(args)
+        with (work / f"turn{turn + 1}.out").open("w") as out, (work / f"turn{turn + 1}.err").open("w") as err:
+            rc = subprocess.run(args, stdout=out, stderr=err, stdin=subprocess.DEVNULL, cwd=record["repos"]["a"]).returncode
+        if turn == 0:
+            thread = next((e.get("thread_id") for e in events(work / "turn1.out") if e.get("type") == "thread.started"), None)
+            if thread is None:
+                break
+        if rc:
+            break
+    (work / "codex-args.json").write_text(json.dumps(used, indent=1))
+    print(json.dumps({"thread": thread, "turns_run": len(used), "last_rc": rc}))
+    return rc
+
+
+def turn_summary(path: Path) -> dict:
+    """The tool calls, commands, messages and usage of one `codex exec --json` turn."""
+    out: dict = {"mcp": [], "commands": [], "messages": [], "usage": None}
+    for e in events(path):
+        item = e.get("item") or {}
+        if e.get("type") == "turn.completed":
+            out["usage"] = e.get("usage")
+        if e.get("type") != "item.completed":
+            continue
+        if item.get("type") == "mcp_tool_call":
+            out["mcp"].append({"server": item.get("server"), "tool": item.get("tool"),
+                               "result": json.dumps(item.get("result") or item.get("error"))[:400]})
+        elif item.get("type") == "command_execution":
+            out["commands"].append(str(item.get("command"))[:160])
+        elif item.get("type") == "agent_message":
+            out["messages"].append(str(item.get("text"))[:600])
+        elif item.get("type") not in ("reasoning",):
+            out.setdefault("other", []).append({"type": item.get("type"), "item": json.dumps(item)[:300]})
+    return out
 
 
 def r2_report(work: Path) -> int:
@@ -310,6 +367,7 @@ def r2_report(work: Path) -> int:
                     "turn_id": (e.get("input") or {}).get("turn_id"),
                     "keys": sorted((e.get("input") or {}).keys())} for e in logged],
         "stop_fired": any((e.get("input") or {}).get("hook_event_name") == "Stop" for e in logged),
+        "turns": [turn_summary(work / f"turn{i}.out") for i in range(1, len(R2_TURNS) + 1) if (work / f"turn{i}.out").exists()],
         "store_a": store_contents(record),
     }
     print(json.dumps(report, indent=1))
