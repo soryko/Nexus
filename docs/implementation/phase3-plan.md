@@ -32,13 +32,13 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
-| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | T | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
+| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | **R** (R2 `01a22240`: offered id fetched with `get`, no search) | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | **R** (R1b `af8112e4`: b's search 0 hits, a's same search 1) | T | T | T |
 | Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
 | Save refused in recall-only | **R** (R1b `b93376a3`: `space_read_only`) | T | T | T |
-| Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
-| Completion / Stop event | **R** (R1b `b8dfd127`: one nudge after the edit turn, maintain) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
+| Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (guard not built; R2 `01a22240` showed a real subagent's `PreToolUse` carries `agent_id` and `agent_type`, the main thread's neither) | T (root only on equal ids, no parent id) | T |
+| Completion / Stop event | **R** (R1b `b8dfd127`: one nudge after the edit turn, maintain) | – (not installed; R2 showed `Stop` fires once per `codex exec` turn) | T (no receipt) | n/a |
 | Disable reaches an open session | T | T | T | **R** (R3 rerun `a0c6da97`: `grant_revoked` reason shown to the model) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
@@ -149,6 +149,18 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 - Run it in your real profile against a throwaway approved folder. That writes to your real registry and catalog, and needs `revoke-folder` afterwards.
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
+
+### R2 (28 November): Codex recall proven, the refusal not reached
+
+Codex CLI 0.169.0, thread `01a22240-c090-7cf3-ba12-457b6615b85e`. It ran three turns (`codex exec`, then two `exec resume`) with `--ignore-user-config`, apps, plugins and memories disabled, and `default_tools_approval_mode = "approve"` on the Nexus server. The thread is kept in `~/.codex/sessions`.
+
+- **Recall.** Turn 1 asked only the question. The model called `get` on `af6926db…`, the id the recall hook placed in context (present in the rollout), without searching first, and answered SQLite.
+- **Refusal, not reached.** Turn 2 asked for a `record` call that would be refused. The model declined, citing the recall-only cue, so the server's refusal was not exercised on Codex.
+- **Subagent.** Turn 3 spawned one subagent. Its `PreToolUse` for `mcp__nexus_memory__search` carried `agent_id` `01a22241-580b-7581-93a4-306074aa625f` and `agent_type`, and no main-thread event carried either. Codex therefore delivers what a guard like Claude's needs. No guard is built yet, so the cell stays unbuilt.
+- **Stop.** It fired once per turn (three times).
+- **Usage (measured).** 331,258 input tokens (256,640 cached) and 920 output.
+
+First run, same fixture, kept as `run1-*`. One padded prompt lost recall, and exec's approval policy refused every Nexus call ("requires approval, but approval policy is never"). `--ephemeral` left a spawned subagent no rollout, so it never started. The owner's Codex apps were also live despite `--ignore-user-config`, and the model sent two `search_memory` queries to the owner's Supermemory (reads only). Stop fired there too.
 
 ### R3 (28 November): recall and disable both proven, on the second run
 
