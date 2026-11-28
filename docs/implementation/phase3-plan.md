@@ -39,7 +39,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 | Save refused in recall-only | T | T | T | T |
 | Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (`agent_id` declared, not used; recall-only advised) | T (root only on equal ids, no parent id) | T |
 | Completion / Stop event | T (catalog: maintain only) | – (`Stop` declared, not installed) | T (no receipt) | n/a |
-| Disable reaches an open session | T | T | T | T (reason shown on the Evidence) |
+| Disable reaches an open session | T | T | T | **R** (R3 rerun `a0c6da97`: `grant_revoked` reason shown to the model) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
 ## Work, in order
@@ -150,13 +150,15 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
 
-### R3 (28 November): recall proven, disable not reached
+### R3 (28 November): recall and disable both proven, on the second run
 
 DSH 0.2.2-alpha.2 headless, `deepseek-account` / `deepseek-flash`, session `session-cd42244c-2857-4552-b354-4933a7f3100d`. Usage (**measured**, from the stream): 5,142 uncached input, 40,192 cache-read and 576 output tokens over three steps.
 
 Proven: a real `mnemon_recall` on a catalog repo returned the seeded record (`82a7bb65…`, token `gate867239da8c3d`) through the `dsh-worker` read grant. That read path was the Phase 2 gap.
 
 Not established, **disable reaches an open session**. The watcher disabled repo a after the first result (`status` then reported `Off`, exit 3). The second call used the same query, and the DSH host answered it from its own cache: "This Recall query already ran. The Host replayed its admitted evidence without another Provider query." Nexus was never asked again, so the revoked grant was never exercised. A rerun needs a different second query. Replaying evidence the model already holds discloses nothing new, but it means a disable cannot withdraw what one turn has already admitted.
+
+Rerun, session `session-a0c6da97-9563-425b-b824-2d4a29655fc2`, after `enable` restored repo a. The second query was different (`SQLite gate record`). The watcher disabled repo a after call 1, and call 2 came back with `results: []` and `unavailable: "Nexus memory: unavailable: this session no longer has access to the repo. Its owner turned Nexus off for it or withdrew its folder, and re-enabling needs a new session (grant_revoked)"`. The model reported that line verbatim. Every word of the second query occurs in the seeded record, and the reason names the revoked grant, so the empty result comes from the revoke, not from a missed match. Usage (**measured**): 4,778 uncached input, 40,320 cache-read and 761 output tokens. Run 1's stream is kept as `run1-turn.out`.
 
 Credentials, five attempts before this one. The `dsh-headless` bundle disables the `credentials`, `authorization` and `deepseek-account` rows, so a headless run sees only environment variables: no stored key, no ChatGPT sign-in, no DeepSeek account sign-in. The owner's exported key is rejected with a 401. The R3 profile re-enables the three rows, and the owner signed in to the DeepSeek account inside the throwaway home.
 
