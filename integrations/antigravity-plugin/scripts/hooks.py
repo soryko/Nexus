@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -83,15 +84,24 @@ def _catalog_ceiling(project: Project) -> str | None:
     return catalog_admin(_admin(), project.catalog, "status", {"project_id": project.id}).get("ceiling") or "recall"
 
 
+@contextmanager
 def _catalog_search(project: Project):
-    """A search service for one hook call: a delegated (read-only) grant, consumed at once."""
+    """A search service for one hook call: a delegated (read-only) grant, consumed at once. The
+    session ends when the call is done, so per-prompt recalls do not pile up catalog sessions."""
     from nexus_memory.transport.codex import FencedSearch
     from nexus_memory.transport.harnesses.generic import resume
     grant = mint_grant(_admin(), project, "antigravity-hook", role="delegated")
     try:
-        return FencedSearch(resume(project.catalog, grant, project.id, project.checkout))
+        broker = resume(project.catalog, grant, project.id, project.checkout)
     finally:
         grant.unlink(missing_ok=True)
+    try:
+        yield FencedSearch(broker)
+    finally:
+        try:
+            broker.catalog.end_delegated_session(broker.grant)
+        except Exception:
+            pass  # Cleanup must never cost the user a recall; the row is then left as before.
 
 DECISION_PATTERNS = re.compile(
     r"\b(remember\s+this|architectur(al|e)\s+decision|we\s+decided|from\s+now\s+on|"
@@ -370,11 +380,12 @@ def recall(project: Project, payload: dict) -> list[dict]:
     if not terms:
         return []
 
+    query = SearchQuery(query=" ".join(terms)[:512], limit=3)
     if project.catalog is not None:
-        service = _catalog_search(project)
+        with _catalog_search(project) as service:
+            hits = service.search(query).hits
     else:
-        service = MemoryService(SQLiteRepository(project.database), Scope(project.id, "local"))
-    hits = service.search(SearchQuery(query=" ".join(terms)[:512], limit=3)).hits
+        hits = MemoryService(SQLiteRepository(project.database), Scope(project.id, "local")).search(query).hits
     session_id = payload.get("conversationId") if isinstance(payload.get("conversationId"), str) else None
 
     if not hits:

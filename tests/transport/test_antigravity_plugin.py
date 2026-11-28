@@ -1039,7 +1039,13 @@ def test_hooks_reach_a_catalog_repo_only_through_the_fence(tmp_path: Path) -> No
     assert hook("recall", prompt) == {"injectSteps": []}            # creates the space; nothing stored yet
     catalog = home / ".local/share/nexus-memory/project-scopes-v1/catalog.sqlite3"
     with sqlite3.connect(catalog) as db:                            # a hook's grant only ever reads
-        assert db.execute("SELECT DISTINCT role FROM sessions").fetchall() == [("delegated",)]
+        # The hook ends its session after the read, so the role is checked in the operation log,
+        # which keeps a digest of each launch command (Catalog._operation).
+        import hashlib
+        delegated = hashlib.sha256(json.dumps(["launch", "local", "delegated"], separators=(",", ":")).encode()).hexdigest()
+        launches = db.execute("SELECT digest FROM operations WHERE key LIKE 'launch:%'").fetchall()
+        assert launches and set(launches) == {(delegated,)}
+        assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)   # and left no session behind
     owner("mode", repo, "maintain")
     params = StdioServerParameters(command=sys.executable, args=["-I", "-B", str(SCRIPTS_DIR / "mcp_gateway.py")],
                                    env=env, cwd=PLUGIN_ROOT)

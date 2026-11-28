@@ -304,6 +304,29 @@ class Catalog:
             self._finish(db,op,str(count))
             return count
 
+    def end_delegated_session(self, grant):
+        """A finished read-only session removes its own rows: a hook that opened a session for one read.
+
+        Only the session that still holds this exact grant, and only a delegated one. Anything else is
+        left untouched and False is returned: a revoked grant, or a root session, whose id may be
+        written into memory provenance. A delegated session never holds a writable grant
+        (_within_ceiling), so its publications are all reads. A read's row matters only until it is
+        drained, and the caller calls this once its reads are delivered. Removing a row early only
+        makes an undrained read undeliverable, the fail-closed side. The operation log is kept: its
+        keys are single-use, so no replay looks for the removed rows."""
+        with self._transaction() as db:
+            # Revoking a grant clears its id from the session row (set_ceiling 'off', revoke, rebind),
+            # so looking the row up by grant id is what refuses a revoked grant.
+            session = db.execute('SELECT * FROM sessions WHERE grant_id=?',(grant.grant_id,)).fetchone()
+            if session is None or session['role'] != 'delegated':
+                return False
+            db.execute('DELETE FROM publications WHERE session=?',(session['session'],))
+            db.execute('DELETE FROM exposure WHERE session=?',(session['session'],))
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_mounts'").fetchone():
+                db.execute('DELETE FROM admin_mounts WHERE ticket=?',(grant.grant_id,))   # spaces/admin.py's mount handle
+            db.execute('DELETE FROM sessions WHERE session=?',(session['session'],))
+            return True
+
     def launch_context(self, principal_id, *, operation, role='root'):
         """Trusted fresh-context launcher only; there is no caller-chosen session ID.
 

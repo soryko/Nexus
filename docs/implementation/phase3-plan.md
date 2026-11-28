@@ -76,7 +76,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
   - After those imports became lazy: median 331 ms, p95 385 ms in repo a (22/22 hits); 356 ms and 395 ms in repo b (0/22 hits).
   - Minting the per-call grant costs about 136 ms.
   - A regression test keeps both SDKs out of the hook process.
-- **Open: catalog growth.** Each recall leaves a delegated session row in the catalog, 26 after one measurement round. The rows are never cleaned up.
+- **Open: catalog growth.** Each recall leaves a delegated session row in the catalog, 26 after one measurement round. The rows are never cleaned up. *Fixed 28 November; see below.*
 - **Deferred: Stop receipt.** Two things are unknown: which Stop-hook output field Antigravity renders to the user, and a committed-write record to report from (the transcript only shows that a tool was called). Both need a real-host probe.
 
 **28 November, Claude Code.** Tests run against the gate fixture with the repo's own resolver. Nothing has run in a real Claude session yet.
@@ -114,3 +114,38 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 - **Test:** the disable scenario now asserts the readable line, and asserts that no `unavailable` line appears before the disable. Removing the mapping fails it, and the failure shows the Phase 2 output, the bare `grant_revoked`.
 - **Checks:** all six provider checks pass (typecheck, build, 19 SDK and conformance tests, packed, loader, 8 writer tests). No Python file changed since the last full suite run (1,010 passed).
 - **Still open:** one real DSH recall turn, which needs your approval and a cost estimate.
+
+**28 November, Antigravity catalog cleanup.**
+- **Measured growth:** each hook recall left six catalog rows: three operations (launch, bind, mount) plus one row each in `sessions`, `exposure` and `admin_mounts`. A search adds one `publications` row per read, because reads pass the publication fence too.
+- **Fix:** a new `Catalog.end_delegated_session(grant)`. The hook calls it once its single search has drained. It removes the session's `sessions`, `exposure`, `admin_mounts` and `publications` rows.
+  - It acts only on the session that still holds this grant: revoking a grant clears its id, so the lookup finds nothing.
+  - It acts only on a delegated session. Root sessions are never removed, because their ids can be written into memory provenance.
+  - A delegated session can never hold a writable grant, so all of its publications are reads, which matter only until they drain.
+  - The operation log is kept, because its keys are single-use.
+  - A failed cleanup never costs the recall: the rows are left as before.
+- **Tests:**
+  - Catalog level: a finished delegated session leaves no rows, another session is untouched, and the ended grant reads nothing more. Root and revoked sessions are never removed. Ending before a read drains makes that read undeliverable, which is the fail-closed outcome.
+  - Hook level: three real `hooks.py recall` runs on the gate fixture each find the record and add no session, exposure, publication or mount rows. The operation log grows by exactly nine.
+  - The existing fence test now proves the hook's role from the operation log's launch digests. Switching the hook to a root grant fails it.
+  - Five mutations are each caught: the hook never ending its session, root sessions removable, publications kept, and lookup by session id instead of grant id. A redundant epoch check that no test could catch was removed instead.
+- **Test hygiene:** the fail-closed test first left its staged read in the process-wide publication queue, which caps reserved bytes. Seven later tests failed in a full run as a result. The test now frees the slot. The hook is not affected, because it ends its session only after the drain.
+- **Cost (measured, macOS, fresh fixture, 20 runs after 2 warm-ups):** median 212 ms and p95 249 ms in repo a (20/20 hits); 201 ms and 228 ms in repo b (0/20). Forty recalls added no session rows. These figures are not comparable with the earlier 331 ms: a different fixture, at a different time.
+- **Not addressed:** host launches (Claude, Codex, DSH, the Antigravity gateway) still leave one root session each. That is once per session start, not per prompt, and their ids can appear in provenance.
+- **Checks:** full suite 1,014 passed, 4 skipped, 1 expected failure.
+
+## Real-run plan (proposed 28 November, nothing approved)
+
+The gate needs one real disposable-host interaction per claimed feature. Each run below uses a fresh gate fixture (`tools/phase3_fixture.py create`). You run every command that uses your login or key. All costs are **estimated** from the turn count, not measured. A run's result marks its matrix cells R, with the session id.
+
+| Run | Host and mode | Turns | Proves | Cost (estimated) |
+|---|---|---|---|---|
+| R1 | Claude Code 2.1.318, `claude -p`, Haiku, plugin dir and strict MCP config, as in `tools/probes/claude_matrix.py` | 5 to 6 | Recall offers the record in repo a and nothing in b; a save is refused at recall-only; in maintain, a Task subagent's save is denied and the main thread's lands; the Stop check nudges once on an edit turn | Haiku tokens or subscription quota. About $0.20 at API prices |
+| R2 | Codex CLI 0.169.0, `codex exec`, the documented catalog config, plus two logging-only command hooks (Stop and PreToolUse) | 2 to 3 | Recall offers the ID and a write is refused; whether `Stop` fires, and what a subagent's `agent_id` looks like | Default model, about $0.10 to $0.30 |
+| R3 | DSH 0.2.2-alpha.2, headless DeepSeek, writer host profile | 2 | A recall turn through mnemon finds the record; after a disable, the next turn shows the readable reason to the model | About 1 to 2 cents per turn |
+| R4 | Antigravity, `agy -p` | 2 to 3 | Recall in repo a, a read-only subagent, and which Stop output the user sees (the deferred receipt) | Depends on model; about $0.10 |
+
+**R4 is blocked on a decision.** The plugin reads the real `~/.gemini` and the real Nexus registry, so it cannot use a disposable home without new code. There are two ways forward:
+- Add a test-only home override to the plugin, as the Claude hooks have (`NEXUS_SCOPE_HOME`).
+- Run it in your real profile against a throwaway approved folder. That writes to your real registry and catalog, and needs `revoke-folder` afterwards.
+
+Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
