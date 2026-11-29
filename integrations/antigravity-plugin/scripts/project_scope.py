@@ -80,8 +80,29 @@ def canonical(path: Path) -> Path:
     return path
 
 
+SCOPE_HOME_ENV = 'NEXUS_SCOPE_HOME'
+
+
+def nexus_home() -> Path:
+    """The directory the private Nexus storage lives under: the user's home, or NEXUS_SCOPE_HOME.
+
+    NEXUS_SCOPE_HOME is a test knob for disposable profiles, so a host (Antigravity has no profile
+    switch) can run against a throwaway registry and catalog. It never changes HOME: on macOS HOME
+    also locates the login keychain, and a throwaway HOME makes the host offer to reset it.
+    """
+    override = os.environ.get(SCOPE_HOME_ENV)
+    if override is None or override == '':
+        return Path.home().resolve(strict=True)
+    if not os.path.isabs(override):
+        raise ScopeError(f'{SCOPE_HOME_ENV} must be an absolute path')
+    home = Path(override).resolve(strict=True)
+    if not home.is_dir() or home.stat().st_uid != os.getuid():
+        raise ScopeError(f'{SCOPE_HOME_ENV} must be a directory you own')
+    return home
+
+
 def private_base(*, create: bool = False) -> Path:
-    home = Path.home().resolve(strict=True)
+    home = nexus_home()
     base = home / '.local/share/nexus-memory/project-scopes-v1'
     current = home
     for part in base.relative_to(home).parts:
