@@ -133,7 +133,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 - **Not addressed:** host launches (Claude, Codex, DSH, the Antigravity gateway) still leave one root session each. That is once per session start, not per prompt, and their ids can appear in provenance.
 - **Checks:** full suite 1,014 passed, 4 skipped, 1 expected failure.
 
-## Latency, plan step 7 (29 November, branch `6c7eae3`)
+## Latency, plan step 7 (29 November, branch `3298217`)
 
 Budget (Phase 0, accepted 26 November): warm recall p95 at 2,000 memories at most 25 ms above main's 4.9 ms, so **29.9 ms**; the first recall after a cold start, launch included, within **1 s**.
 
@@ -166,15 +166,15 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 | R3 | DSH 0.2.2-alpha.2, headless DeepSeek, writer host profile | 2 | A recall turn through mnemon finds the record; after a disable, the next turn shows the readable reason to the model | About 1 to 2 cents per turn |
 | R4 | Antigravity, `agy -p` | 2 to 3 | Recall in repo a, a read-only subagent, and which Stop output the user sees (the deferred receipt) | Depends on model; about $0.10 |
 
-**R4 decision (29 November): option A.** `NEXUS_SCOPE_HOME` moves the Nexus storage to a fixture and never changes HOME (3145459). agy has no plugin-folder switch, so `r4-run` swaps the branch plugin into `~/.gemini/config/plugins/nexus-memory` for the run and restores it, checked by checksum.
+**R4 decision (29 November): option A.** `NEXUS_SCOPE_HOME` moves the Nexus storage to a fixture and never changes HOME (f4dcb97). agy has no plugin-folder switch, so `r4-run` swaps the branch plugin into `~/.gemini/config/plugins/nexus-memory` for the run and restores it, checked by checksum.
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
 
 ### R4 (29 November): two attempts, no cell proven
 
-- **Attempt 1** ran no model turn. agy's `-p` takes the prompt as its value, so `-p --output-format …` sent the flag as the prompt and agy refused all three calls. Fixed in 98c0439 (`-p=<prompt>`; a refused call stops the rest).
+- **Attempt 1** ran no model turn. agy's `-p` takes the prompt as its value, so `-p --output-format …` sent the flag as the prompt and agy refused all three calls. Fixed in 147ceab (`-p=<prompt>`; a refused call stops the rest).
 - **Attempt 2** ran three turns and is void as evidence. agy loads every directory under `plugins/`, dot-named ones included, so the owner's installed plugin, moved aside to `plugins/.nexus-memory.r4-backup`, ran as a second Nexus server (`_nexus-memory_r4-backup_nexus-memory`). The model called that server in all three turns. From the fixture repo it answered `project_scope_unavailable` to search, status and record, so nothing was read from or written to the owner's memory stores (their files' times did not move, measured). The agy log shows one hooks.json loaded per session, and which copy it was is not recorded. The owner's `.agy_host_leases.json` was rewritten during turn 3 (now `[]`; its earlier content was not recorded). The plugin was restored, checksum-equal.
-- **Fix (4de2c5d):** the backup now lives outside `~/.gemini` (`~/.nexus-r4-backup/`), and `r4-run` refuses to start when any other directory under `plugins/` holds a Nexus plugin.
+- **Fix (884cba8):** the backup now lives outside `~/.gemini` (`~/.nexus-r4-backup/`), and `r4-run` refuses to start when any other directory under `plugins/` holds a Nexus plugin.
 - Side note: Antigravity's own monitor (`sir_flash_lite`) flagged the turn-2 subagent prompt as possible exfiltration and let it run.
 - **Attempt 3** (13:07, owner plugin restored checksum-equal, owner registry and leases unchanged) ran only the branch plugin.
   - **Recall proven** (`bc20e6a7`): the model answered "SQLite" citing memory `4d5e2064…` and token `gate13b3f30a0c1a`. Neither appears in the prompt, and its `get` failed, so the hook's injection is the only source. The fixture's `seen.json` moved; the owner's did not.
@@ -183,7 +183,7 @@ Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 
   - **Stop: not observed.** No turn produced Stop output, and no `stop_nudge.json` appeared in the fixture, so which Stop field agy renders is still unknown.
   - **Cause confirmed (probe, 14:13, trace on):** agy's client (`antigravity-client v1.0.0`) speaks MCP 2026-07-28 and declares roots, but that protocol forbids server-initiated requests. Every `roots/list` raised `NoBackChannelError` ("this transport context has no back-channel"), for `get` (twice) and `status`. The env reached both hooks and server (the trace file landed in the fixture). Fix: a session whose `can_send_request` is false is treated as roots-less and admitted through the hook's conversation-bound lease. A roots reply that fails on a channel that can carry it still refuses (`tests/transport/test_gateway_no_back_channel.py`; reverting the fix fails the admit test).
   - Side finding: the diagnostic `status` result fails the tool's own output schema (`exact_retrieval` is required), so a validating client raises instead of showing it.
-- **Rerun with the fix** (14:56, 5b7e5b3; owner plugin restored checksum-equal, owner registry and leases unchanged; 90,000 uncached input, 157,867 cached and 1,377 output tokens over three turns, measured from the stream):
+- **Rerun with the fix** (14:56, 77be538; owner plugin restored checksum-equal, owner registry and leases unchanged; 90,000 uncached input, 157,867 cached and 1,377 output tokens over three turns, measured from the stream):
   - **Recall** (`8e3cf9af`): the hook offered the id, and `get` was admitted and returned the record. The model answered "SQLite".
   - **Recall-only refusal** (`3a8afdae`): `record` was refused with `space_read_only`; the fixture store still holds only the gate record.
   - **Subagent** (`541d4024`, subagent `fedaf2f8`): the subagent's `search` was admitted and returned the hit, so the lease matched the subagent's own conversation id in the CLI as in the App. Its save was not tried, so "subagent cannot save" stays T.
