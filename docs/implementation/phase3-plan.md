@@ -155,6 +155,26 @@ All measured on macOS 26.1 arm64, single run per row, on one 2,000-memory catalo
 
 **Instruments:** `catalog.py` gains a role (`claude-hooks` or `codex`) and a cold series (launch to the end of the first recall). `antigravity_hook.py` and `dsh_bridge.py` reuse a `catalog.py` store. The Antigravity script must give each prompt a fresh conversation id: the hook never re-offers an id a conversation has already seen. A rerun with reused ids showed 0 of 3 offers.
 
+## Linux replay (29 November, `f9c3ea4`)
+
+PR #32 targets `feat/stage-b-phase2`, so GitHub CI does not run on it. The CI jobs were replayed locally with the Phase 1 recipe (`docs/implementation/phase1-linux-replay.md`). This also covers Phase 2, which closed on macOS evidence only.
+
+**Environment (measured):** Docker Desktop on macOS 26.1; Ubuntu 24.04, linux/arm64 native; git 2.56.1 from ppa:git-core; uv 0.11.21; Python 3.13.14 with SQLite 3.53.1; unprivileged user `dev` with a private group. For the provider job: Node 22.19.0 (official tarball, checksum-verified) and pnpm 10.13.1, the versions `tests.yml` pins. The Phase 2 macOS run did not have that Node.
+
+| CI job, step | umask 022 | umask 002 |
+|---|---|---|
+| `suite`: pytest | 1,015 passed, 0 failed, 15 skipped, 1 xfailed | the same |
+| `suite`: mutation matrix | 36 passed | 36 passed |
+| `suite`: installed-package lifecycle | `install.py --check-only` ok; `check_install` 9/9 | the same |
+| `stage-a`: protocol and recovery drills | both passed | both passed |
+| `dsh-provider`: bridge tests | 5 passed | 5 passed |
+| `dsh-provider`: typecheck, build, test, test:packed, test:loader, test:writer | all exit 0 (19, 1, 1, 8 tests) | not run (CI runs it once) |
+| `fresh-install` (ubuntu): installer, installed-command lifecycle, source-removal check | install ok, lifecycle ok, 10/10 steps | not run |
+| Node-only tests skipped above (`test_recall_ceiling`, agy correlation probe) | 9 passed (Node image) | 9 passed |
+| Private-group negative control | 7/7 as expected | (the probe sets each umask itself) |
+
+**Skipped, by design or by tool:** no `agy` CLI; the PR #17 branch checks; the macOS letter-case test; the move test (Linux has no birth time); the installed Codex e2e; the development-run mutation stubs, which run separately above. **Not run:** the `atlas-ui` job (Playwright browsers) and `fresh-install` on macOS. This is local evidence, not GitHub CI.
+
 ## Real-run plan (proposed 28 November, nothing approved)
 
 The gate needs one real disposable-host interaction per claimed feature. Each run below uses a fresh gate fixture (`tools/phase3_fixture.py create`). You run every command that uses your login or key. All costs are **estimated** from the turn count, not measured. A run's result marks its matrix cells R, with the session id.
