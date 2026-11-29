@@ -424,9 +424,16 @@ def r4_run(work: Path) -> int:
     """Run by the owner. Swaps the branch plugin in, runs three `agy -p` prompts in repo a, restores."""
     import shutil
     record = json.loads((work / "fixture.json").read_text())
-    live, backup = AGY_PLUGINS / "nexus-memory", AGY_PLUGINS / ".nexus-memory.r4-backup"
-    if backup.exists():
-        raise SystemExit(f"a backup from an earlier run is still at {backup}; restore it first")
+    # agy loads every directory under plugins/, dot-named ones too: a backup kept there ran as a second
+    # Nexus plugin in the first full attempt. Keep it outside ~/.gemini, on the same volume so the move is a rename.
+    live, backup = AGY_PLUGINS / "nexus-memory", Path.home() / ".nexus-r4-backup" / "nexus-memory"
+    for stale in (backup, AGY_PLUGINS / ".nexus-memory.r4-backup"):
+        if stale.exists():
+            raise SystemExit(f"a backup from an earlier run is still at {stale}; restore it first")
+    others = [d.name for d in AGY_PLUGINS.iterdir() if d != live and (d / "scripts" / "project_scope.py").exists()]
+    if others:
+        raise SystemExit(f"another Nexus plugin copy is loaded from {AGY_PLUGINS}: {others}")
+    backup.parent.mkdir(mode=0o700, exist_ok=True)
     env = {**os.environ, "NEXUS_SCOPE_HOME": record["home"], "NEXUS_PYTHON": PY}
     env.pop("NEXUS_CAPTURE_POLICY", None)
     attempt = len(list(work.glob("run*-turn1.err"))) + 1
@@ -435,7 +442,7 @@ def r4_run(work: Path) -> int:
     ran = 0
     before, stamp = tree_digest(live), owner_nexus_stamp()
     (work / "owner-plugin.sha256.json").write_text(json.dumps(before, indent=1))
-    live.rename(backup)                                   # same directory, so the move is atomic
+    live.rename(backup)                                   # same volume, so the move is atomic
     try:
         shutil.copytree(AGY_PLUGIN, live, ignore=shutil.ignore_patterns("__pycache__"))
         for i, prompt in enumerate(R4_PROMPTS, 1):
@@ -449,6 +456,7 @@ def r4_run(work: Path) -> int:
         if live.exists():
             shutil.rmtree(live)
         backup.rename(live)
+        backup.parent.rmdir()
     result = {"turns": ran, "owner_plugin_restored": tree_digest(live) == before,
               "owner_nexus_unchanged": owner_nexus_stamp() == stamp}
     print(json.dumps(result))
