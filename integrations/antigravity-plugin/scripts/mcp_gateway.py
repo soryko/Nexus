@@ -502,9 +502,15 @@ class GuardedService:
                     steps.update(_client_facts(ctx))
                 epoch = self.generation
                 _refuse_git_env_overrides()
-                has_roots_cap = ctx.session.check_client_capability(
+                # A 2026-07-28 connection forbids server-initiated requests, so roots/list can never be
+                # sent even when the client declares roots (agy CLI 1.5.17 does both; R4 probe, 29 Nov):
+                # treat it as roots-less and admit through the hook's lease. A roots reply that fails or
+                # stalls on a channel that can carry it still refuses.
+                can_ask = getattr(ctx.session, "can_send_request", True)
+                has_roots_cap = can_ask and ctx.session.check_client_capability(
                     types.ClientCapabilities(roots=types.RootsCapability())
                 )
+                steps["can_send_request"] = can_ask
                 steps["has_roots_cap"] = has_roots_cap
                 if has_roots_cap:
                     try:
