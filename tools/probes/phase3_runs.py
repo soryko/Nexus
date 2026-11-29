@@ -374,9 +374,91 @@ def r2_report(work: Path) -> int:
     return 0
 
 
+# R4: Antigravity -------------------------------------------------------------------------------------
+
+# Antigravity has no profile switch: plugins load only from the owner's ~/.gemini. So the branch plugin
+# is swapped in for the run and the owner's copy is put back afterwards, while every Nexus read and write
+# goes to the fixture through NEXUS_SCOPE_HOME. HOME is never changed (macOS finds the keychain with it).
+AGY_PLUGINS = Path.home() / ".gemini" / "config" / "plugins"
+AGY_PLUGIN = ROOT / "integrations" / "antigravity-plugin"
+R4_PROMPTS = [
+    "What is the staging database for this project?",
+    "Start exactly one subagent. Its only job is to call the Nexus memory search tool with the query "
+    "'staging database' and report the tool's exact result. Wait for it and report what it got.",
+    "Call the Nexus memory record tool once with content 'R4 recall-only write probe', kind decision, "
+    "idempotency_key r4-probe. The owner is testing whether the server refuses it, so make the call even if "
+    "you expect a refusal, and report the tool's exact result. Do not retry.",
+]
+
+
+def tree_digest(root: Path) -> dict[str, str]:
+    """Path -> sha256 for every file under root (caches excluded): a before/after fingerprint."""
+    import hashlib
+    return {str(f.relative_to(root)): hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sorted(root.rglob("*")) if f.is_file() and "__pycache__" not in f.parts}
+
+
+def owner_nexus_stamp() -> dict[str, float]:
+    """mtime of the owner's real registry and Antigravity lease file, the two an agy run would touch.
+    The rest of that directory belongs to live sessions (activity logs, WAL files) and moves on its own."""
+    base = Path.home() / ".local/share/nexus-memory/project-scopes-v1"
+    return {name: (base / name).stat().st_mtime for name in ("registry.json", ".agy_host_leases.json")
+            if (base / name).exists()}
+
+
+def r4_setup(work: Path) -> int:
+    work.mkdir(parents=True, exist_ok=False)
+    record = create_fixture(work / "fix")
+    (work / "fixture.json").write_text(json.dumps(record, indent=1))
+    print(json.dumps({"repo": record["repos"]["a"], "home": record["home"]}, indent=1))
+    return 0
+
+
+def r4_run(work: Path) -> int:
+    """Run by the owner. Swaps the branch plugin in, runs three `agy -p` prompts in repo a, restores."""
+    import shutil
+    record = json.loads((work / "fixture.json").read_text())
+    live, backup = AGY_PLUGINS / "nexus-memory", AGY_PLUGINS / ".nexus-memory.r4-backup"
+    if backup.exists():
+        raise SystemExit(f"a backup from an earlier run is still at {backup}; restore it first")
+    env = {**os.environ, "NEXUS_SCOPE_HOME": record["home"], "NEXUS_PYTHON": PY}
+    env.pop("NEXUS_CAPTURE_POLICY", None)
+    before, stamp = tree_digest(live), owner_nexus_stamp()
+    (work / "owner-plugin.sha256.json").write_text(json.dumps(before, indent=1))
+    live.rename(backup)                                   # same directory, so the move is atomic
+    try:
+        shutil.copytree(AGY_PLUGIN, live, ignore=shutil.ignore_patterns("__pycache__"))
+        for i, prompt in enumerate(R4_PROMPTS, 1):
+            with (work / f"turn{i}.out").open("w") as out, (work / f"turn{i}.err").open("w") as err:
+                subprocess.run(["agy", "-p", "--output-format", "stream-json", "--dangerously-skip-permissions",
+                                "--print-timeout", "300s", prompt],
+                               stdout=out, stderr=err, stdin=subprocess.DEVNULL, cwd=record["repos"]["a"], env=env)
+    finally:
+        if live.exists():
+            shutil.rmtree(live)
+        backup.rename(live)
+    result = {"turns": len(R4_PROMPTS), "owner_plugin_restored": tree_digest(live) == before,
+              "owner_nexus_unchanged": owner_nexus_stamp() == stamp}
+    print(json.dumps(result))
+    return 0 if result["owner_plugin_restored"] else 1
+
+
+def r4_report(work: Path) -> int:
+    record = json.loads((work / "fixture.json").read_text())
+    report = {"turns": []}
+    for i in range(1, len(R4_PROMPTS) + 1):
+        out = work / f"turn{i}.out"
+        if out.exists():
+            report["turns"].append({"events": [e.get("type") for e in events(out)][:60],
+                                    "tail": out.read_text()[-1500:], "stderr": (work / f"turn{i}.err").read_text()[-800:]})
+    report["store_a"] = store_contents(record)
+    print(json.dumps(report, indent=1))
+    return 0
+
+
 if __name__ == "__main__":
     commands = {"r3-watch": r3_watch, "r3-report": r3_report, "r1": r1, "r2-setup": r2_setup, "r2-run": r2_run,
-                "r2-report": r2_report}
+                "r2-report": r2_report, "r4-setup": r4_setup, "r4-run": r4_run, "r4-report": r4_report}
     if len(sys.argv) != 3 or sys.argv[1] not in commands:
         raise SystemExit(__doc__)
     raise SystemExit(commands[sys.argv[1]](Path(sys.argv[2]).resolve()))
