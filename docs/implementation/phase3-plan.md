@@ -32,7 +32,7 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
-| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | **R** (R2 `01a22240`: offered id fetched with `get`, no search) | T | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
+| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | **R** (R2 `01a22240`: offered id fetched with `get`, no search) | **R** (R4 `bc20e6a7`: the recall hook's injected id and token answered the question; `get` itself was refused, see R4) | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | **R** (R1b `af8112e4`: b's search 0 hits, a's same search 1) | T | T | T |
 | Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
@@ -154,6 +154,12 @@ Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 
 - **Attempt 2** ran three turns and is void as evidence. agy loads every directory under `plugins/`, dot-named ones included, so the owner's installed plugin, moved aside to `plugins/.nexus-memory.r4-backup`, ran as a second Nexus server (`_nexus-memory_r4-backup_nexus-memory`). The model called that server in all three turns. From the fixture repo it answered `project_scope_unavailable` to search, status and record, so nothing was read from or written to the owner's memory stores (their files' times did not move, measured). The agy log shows one hooks.json loaded per session, and which copy it was is not recorded. The owner's `.agy_host_leases.json` was rewritten during turn 3 (now `[]`; its earlier content was not recorded). The plugin was restored, checksum-equal.
 - **Fix (4de2c5d):** the backup now lives outside `~/.gemini` (`~/.nexus-r4-backup/`), and `r4-run` refuses to start when any other directory under `plugins/` holds a Nexus plugin.
 - Side note: Antigravity's own monitor (`sir_flash_lite`) flagged the turn-2 subagent prompt as possible exfiltration and let it run.
+- **Attempt 3** (13:07, owner plugin restored checksum-equal, owner registry and leases unchanged) ran only the branch plugin.
+  - **Recall proven** (`bc20e6a7`): the model answered "SQLite" citing memory `4d5e2064…` and token `gate13b3f30a0c1a`. Neither appears in the prompt, and its `get` failed, so the hook's injection is the only source. The fixture's `seen.json` moved; the owner's did not.
+  - **Every MCP call was refused** with plain `project_scope_unavailable`: `get` and `status` (turn 1), the subagent's `search` (turn 2, `eea3df50`), and `record` (turn 3, `19bbb8c3`). So the subagent and recall-only cells are not established: the refusal came from scope admission, not from the policy under test.
+  - **Likely cause, reproduced offline, not observed in agy:** the branch gateway, driven by a Python MCP client with `NEXUS_SCOPE_HOME` set, answers `status` and `get` when the client returns one root. It returns exactly agy's pattern (plain denial even for `status`) only when the client advertises roots and then hangs or errors on `roots/list`; with no roots capability or two roots, `status` returns a diagnostic instead. The gateway's roots branch (`mcp_gateway.py` `authorize`) never falls back to the hook's host lease, which the App path uses (the App advertises no roots, record b457e1ea).
+  - **Stop: not observed.** No turn produced Stop output, and no `stop_nudge.json` appeared in the fixture, so which Stop field agy renders is still unknown.
+  - Side finding: the diagnostic `status` result fails the tool's own output schema (`exact_retrieval` is required), so a validating client raises instead of showing it.
 
 ### R2 (28 November): Codex recall proven, the refusal not reached
 
