@@ -422,6 +422,20 @@ def r4_args(prompt: str) -> list[str]:
 
 def r4_run(work: Path) -> int:
     """Run by the owner. Swaps the branch plugin in, runs three `agy -p` prompts in repo a, restores."""
+    return r4_session(work, R4_PROMPTS, {})
+
+
+def r4_probe(work: Path) -> int:
+    """Run by the owner. One `agy -p` turn with the gateway's test-only admission trace switched on.
+    The trace lands in <work>/gateway-trace.jsonl; no file at all means agy did not pass the
+    environment to the MCP server."""
+    trace = work / "gateway-trace.jsonl"
+    if trace.exists():
+        trace.rename(work / f"gateway-trace.{int(trace.stat().st_mtime)}.jsonl")
+    return r4_session(work, R4_PROMPTS[:1], {"NEXUS_GATEWAY_TRACE": str(trace)})
+
+
+def r4_session(work: Path, prompts: list[str], extra_env: dict[str, str]) -> int:
     import shutil
     record = json.loads((work / "fixture.json").read_text())
     # agy loads every directory under plugins/, dot-named ones too: a backup kept there ran as a second
@@ -434,7 +448,7 @@ def r4_run(work: Path) -> int:
     if others:
         raise SystemExit(f"another Nexus plugin copy is loaded from {AGY_PLUGINS}: {others}")
     backup.parent.mkdir(mode=0o700, exist_ok=True)
-    env = {**os.environ, "NEXUS_SCOPE_HOME": record["home"], "NEXUS_PYTHON": PY}
+    env = {**os.environ, "NEXUS_SCOPE_HOME": record["home"], "NEXUS_PYTHON": PY, **extra_env}
     env.pop("NEXUS_CAPTURE_POLICY", None)
     attempt = len(list(work.glob("run*-turn1.err"))) + 1
     for f in sorted(work.glob("turn*.*")):               # keep an earlier attempt's files
@@ -445,7 +459,7 @@ def r4_run(work: Path) -> int:
     live.rename(backup)                                   # same volume, so the move is atomic
     try:
         shutil.copytree(AGY_PLUGIN, live, ignore=shutil.ignore_patterns("__pycache__"))
-        for i, prompt in enumerate(R4_PROMPTS, 1):
+        for i, prompt in enumerate(prompts, 1):
             ran = i
             with (work / f"turn{i}.out").open("w") as out, (work / f"turn{i}.err").open("w") as err:
                 rc = subprocess.run(r4_args(prompt), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
@@ -466,6 +480,9 @@ def r4_run(work: Path) -> int:
 def r4_report(work: Path) -> int:
     record = json.loads((work / "fixture.json").read_text())
     report = {"turns": []}
+    trace = work / "gateway-trace.jsonl"
+    if trace.exists():
+        report["gateway_trace"] = [json.loads(line) for line in trace.read_text().splitlines()]
     for i in range(1, len(R4_PROMPTS) + 1):
         out = work / f"turn{i}.out"
         if out.exists():
@@ -478,7 +495,8 @@ def r4_report(work: Path) -> int:
 
 if __name__ == "__main__":
     commands = {"r3-watch": r3_watch, "r3-report": r3_report, "r1": r1, "r2-setup": r2_setup, "r2-run": r2_run,
-                "r2-report": r2_report, "r4-setup": r4_setup, "r4-run": r4_run, "r4-report": r4_report}
+                "r2-report": r2_report, "r4-setup": r4_setup, "r4-run": r4_run, "r4-probe": r4_probe,
+                "r4-report": r4_report}
     if len(sys.argv) != 3 or sys.argv[1] not in commands:
         raise SystemExit(__doc__)
     raise SystemExit(commands[sys.argv[1]](Path(sys.argv[2]).resolve()))
