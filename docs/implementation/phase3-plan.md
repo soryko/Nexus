@@ -133,6 +133,28 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 - **Not addressed:** host launches (Claude, Codex, DSH, the Antigravity gateway) still leave one root session each. That is once per session start, not per prompt, and their ids can appear in provenance.
 - **Checks:** full suite 1,014 passed, 4 skipped, 1 expected failure.
 
+## Latency, plan step 7 (29 November, branch `6c7eae3`)
+
+Budget (Phase 0, accepted 26 November): warm recall p95 at 2,000 memories at most 25 ms above main's 4.9 ms, so **29.9 ms**; the first recall after a cold start, launch included, within **1 s**.
+
+All measured on macOS 26.1 arm64, single run per row, on one 2,000-memory catalog store (recall-only, through the fence), with the Phase 0 corpus. **The machine was loaded:** the 1-minute load average stayed between 5.9 and 7.2 throughout (15-minute: 12 to 13), so main's own baseline was re-measured in the same window.
+
+| Host path | Script | Warm p95 (p50) | Cold first recall p95 (p50, max) | Offers | Empty-store control |
+|---|---|---:|---:|---:|---:|
+| main baseline, re-measured (`dsh-0.1.0a3-main-8e57c33`) | `run.py` | 6.3 ms (3.8) | – | 200/200 | – |
+| Claude Code hook server (`claude-hooks`, `nexus_recall`) | `catalog.py` | 7.2 ms (5.3) | 830 ms (573, max 890; 0 of 30 over 1 s) | 200/200, 30/30 | 0/200 |
+| Codex launch (`codex`, `codex_recall`) | `catalog.py … codex` | 8.1 ms (5.0) | 750 ms (517, max 793; 0 of 30 over 1 s) | 200/200, 30/30 | 0/200 |
+| DSH bridge (`dsh-worker`, NDJSON `search`) | `dsh_bridge.py` | 8.7 ms (6.2) | 240 ms (206, max 249; 0 of 30) | 200/200, 30/30 | 0/200 |
+| Antigravity hook (`node hook.mjs recall`, a fresh process per prompt) | `antigravity_hook.py` | n/a: every prompt is cold | 295 ms (260, max 302; 0 of 30) | 30/30 | 0/30 |
+
+**Reading:** every host path is inside both limits. Warm p95 is 7.2 to 8.7 ms against 29.9 ms; the earlier 12.2 ms (Phase 1, one run) is not reproduced. Cold first recall p95 is 240 to 830 ms against 1 s. The Claude and Codex launches are the tightest, at 75 to 83 % of the limit under this load.
+
+**Not measured:**
+- No host's own dispatch is included: not Claude Code's or Codex's hook runner, not agy's, not mnemon, Memory Spaces or the DSH host on top of the bridge.
+- The Phase 1 series of 12 cold runs with 11 over 1 s is still unexplained; three series since (Phase 1's 30, and two here) had none.
+
+**Instruments:** `catalog.py` gains a role (`claude-hooks` or `codex`) and a cold series (launch to the end of the first recall). `antigravity_hook.py` and `dsh_bridge.py` reuse a `catalog.py` store. The Antigravity script must give each prompt a fresh conversation id: the hook never re-offers an id a conversation has already seen. A rerun with reused ids showed 0 of 3 offers.
+
 ## Real-run plan (proposed 28 November, nothing approved)
 
 The gate needs one real disposable-host interaction per claimed feature. Each run below uses a fresh gate fixture (`tools/phase3_fixture.py create`). You run every command that uses your login or key. All costs are **estimated** from the turn count, not measured. A run's result marks its matrix cells R, with the session id.
