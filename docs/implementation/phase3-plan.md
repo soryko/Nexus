@@ -144,11 +144,16 @@ The gate needs one real disposable-host interaction per claimed feature. Each ru
 | R3 | DSH 0.2.2-alpha.2, headless DeepSeek, writer host profile | 2 | A recall turn through mnemon finds the record; after a disable, the next turn shows the readable reason to the model | About 1 to 2 cents per turn |
 | R4 | Antigravity, `agy -p` | 2 to 3 | Recall in repo a, a read-only subagent, and which Stop output the user sees (the deferred receipt) | Depends on model; about $0.10 |
 
-**R4 is blocked on a decision.** The plugin reads the real `~/.gemini` and the real Nexus registry, so it cannot use a disposable home without new code. There are two ways forward:
-- Add a test-only home override to the plugin, as the Claude hooks have (`NEXUS_SCOPE_HOME`).
-- Run it in your real profile against a throwaway approved folder. That writes to your real registry and catalog, and needs `revoke-folder` afterwards.
+**R4 decision (29 November): option A.** `NEXUS_SCOPE_HOME` moves the Nexus storage to a fixture and never changes HOME (3145459). agy has no plugin-folder switch, so `r4-run` swaps the branch plugin into `~/.gemini/config/plugins/nexus-memory` for the run and restores it, checked by checksum.
 
 Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 profile. After the runs, latency is re-measured per host (plan step 7).
+
+### R4 (29 November): two attempts, no cell proven
+
+- **Attempt 1** ran no model turn. agy's `-p` takes the prompt as its value, so `-p --output-format …` sent the flag as the prompt and agy refused all three calls. Fixed in 98c0439 (`-p=<prompt>`; a refused call stops the rest).
+- **Attempt 2** ran three turns and is void as evidence. agy loads every directory under `plugins/`, dot-named ones included, so the owner's installed plugin, moved aside to `plugins/.nexus-memory.r4-backup`, ran as a second Nexus server (`_nexus-memory_r4-backup_nexus-memory`). The model called that server in all three turns. From the fixture repo it answered `project_scope_unavailable` to search, status and record, so nothing was read from or written to the owner's memory stores (their files' times did not move, measured). The agy log shows one hooks.json loaded per session, and which copy it was is not recorded. The owner's `.agy_host_leases.json` was rewritten during turn 3 (now `[]`; its earlier content was not recorded). The plugin was restored, checksum-equal.
+- **Fix (4de2c5d):** the backup now lives outside `~/.gemini` (`~/.nexus-r4-backup/`), and `r4-run` refuses to start when any other directory under `plugins/` holds a Nexus plugin.
+- Side note: Antigravity's own monitor (`sir_flash_lite`) flagged the turn-2 subagent prompt as possible exfiltration and let it run.
 
 ### R2 (28 November): Codex recall proven, the refusal not reached
 
