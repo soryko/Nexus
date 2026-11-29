@@ -32,13 +32,13 @@ Legend: **R** = proven by a real disposable-host run, recorded with its session 
 
 | Feature | Claude Code 2.1.318 | Codex 0.169.0 | Antigravity (plugin, this branch) | DSH 0.2.2-alpha.2 |
 |---|---|---|---|---|
-| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | **R** (R2 `01a22240`: offered id fetched with `get`, no search) | **R** (R4 `bc20e6a7`: the recall hook's injected id and token answered the question; `get` itself was refused, see R4) | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
+| Recall per prompt, catalog repo | **R** (R1b `b93376a3`: 1 candidate offered, fetched with `get`) | **R** (R2 `01a22240`: offered id fetched with `get`, no search) | **R** (R4 rerun `8e3cf9af`: the hook offered the id and `get` returned it; first in `bc20e6a7`) | **R** (R3 `cd42244c`: `mnemon_recall`, model-initiated) |
 | Recall within the 4 s ceiling | T (4 s cap; every hook at most 4 s) | T (4 s documented; doc checked by a test) | T (4 s host / 3.5 s inner; stalled hook timed) | T |
 | Synthetic record absent in an unrelated repo | **R** (R1b `af8112e4`: b's search 0 hits, a's same search 1) | T | T | T |
 | Explicit owner save (maintain) | **R** (R1 `91feadf4`) | T | T | **R** (`nexus_remember`) |
-| Save refused in recall-only | **R** (R1b `b93376a3`: `space_read_only`) | T | T | T |
-| Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (guard not built; R2 `01a22240` showed a real subagent's `PreToolUse` carries `agent_id` and `agent_type`, the main thread's neither) | T (root only on equal ids, no parent id) | T |
-| Completion / Stop event | **R** (R1b `b8dfd127`: one nudge after the edit turn, maintain) | – (not installed; R2 showed `Stop` fires once per `codex exec` turn) | T (no receipt) | n/a |
+| Save refused in recall-only | **R** (R1b `b93376a3`: `space_read_only`) | T | **R** (R4 rerun `3a8afdae`: `record` refused with `space_read_only`) | T |
+| Subagent / worker cannot save | **R** (R1 `91feadf4`: guard denied the subagent's `record`) | – (guard not built; R2 `01a22240` showed a real subagent's `PreToolUse` carries `agent_id` and `agent_type`, the main thread's neither) | T (root only on equal ids, no parent id). R4 rerun: a real subagent (`fedaf2f8`) searched through its own lease; its save was not tried | T |
+| Completion / Stop event | **R** (R1b `b8dfd127`: one nudge after the edit turn, maintain) | – (not installed; R2 showed `Stop` fires once per `codex exec` turn) | T (no receipt; no Stop output in any R4 turn) | n/a |
 | Disable reaches an open session | T | T | T | **R** (R3 rerun `a0c6da97`: `grant_revoked` reason shown to the model) |
 | Viewer (Studio / Atlas) on catalog repo | n/a | n/a | n/a (refused) | n/a |
 
@@ -161,6 +161,11 @@ Order: R3, then R1, then R2, then R4. R3 is the cheapest and reuses the Phase 2 
   - **Stop: not observed.** No turn produced Stop output, and no `stop_nudge.json` appeared in the fixture, so which Stop field agy renders is still unknown.
   - **Cause confirmed (probe, 14:13, trace on):** agy's client (`antigravity-client v1.0.0`) speaks MCP 2026-07-28 and declares roots, but that protocol forbids server-initiated requests. Every `roots/list` raised `NoBackChannelError` ("this transport context has no back-channel"), for `get` (twice) and `status`. The env reached both hooks and server (the trace file landed in the fixture). Fix: a session whose `can_send_request` is false is treated as roots-less and admitted through the hook's conversation-bound lease. A roots reply that fails on a channel that can carry it still refuses (`tests/transport/test_gateway_no_back_channel.py`; reverting the fix fails the admit test).
   - Side finding: the diagnostic `status` result fails the tool's own output schema (`exact_retrieval` is required), so a validating client raises instead of showing it.
+- **Rerun with the fix** (14:56, 5b7e5b3; owner plugin restored checksum-equal, owner registry and leases unchanged; 90,000 uncached input, 157,867 cached and 1,377 output tokens over three turns, measured from the stream):
+  - **Recall** (`8e3cf9af`): the hook offered the id, and `get` was admitted and returned the record. The model answered "SQLite".
+  - **Recall-only refusal** (`3a8afdae`): `record` was refused with `space_read_only`; the fixture store still holds only the gate record.
+  - **Subagent** (`541d4024`, subagent `fedaf2f8`): the subagent's `search` was admitted and returned the hit, so the lease matched the subagent's own conversation id in the CLI as in the App. Its save was not tried, so "subagent cannot save" stays T.
+  - **Stop: not established.** No turn produced Stop output and no `stop_nudge.json` appeared. None of the turns met the nudge conditions (no edit, no decision prompt), so which Stop field agy renders is still unknown.
 
 ### R2 (28 November): Codex recall proven, the refusal not reached
 
