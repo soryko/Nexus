@@ -414,6 +414,12 @@ def r4_setup(work: Path) -> int:
     return 0
 
 
+def r4_args(prompt: str) -> list[str]:
+    """agy's -p takes the prompt as its own value, so a flag placed after it is read as the prompt."""
+    return ["agy", "--output-format", "stream-json", "--dangerously-skip-permissions", "--print-timeout", "300s",
+            f"-p={prompt}"]
+
+
 def r4_run(work: Path) -> int:
     """Run by the owner. Swaps the branch plugin in, runs three `agy -p` prompts in repo a, restores."""
     import shutil
@@ -423,21 +429,27 @@ def r4_run(work: Path) -> int:
         raise SystemExit(f"a backup from an earlier run is still at {backup}; restore it first")
     env = {**os.environ, "NEXUS_SCOPE_HOME": record["home"], "NEXUS_PYTHON": PY}
     env.pop("NEXUS_CAPTURE_POLICY", None)
+    attempt = len(list(work.glob("run*-turn1.err"))) + 1
+    for f in sorted(work.glob("turn*.*")):               # keep an earlier attempt's files
+        f.rename(work / f"run{attempt}-{f.name}")
+    ran = 0
     before, stamp = tree_digest(live), owner_nexus_stamp()
     (work / "owner-plugin.sha256.json").write_text(json.dumps(before, indent=1))
     live.rename(backup)                                   # same directory, so the move is atomic
     try:
         shutil.copytree(AGY_PLUGIN, live, ignore=shutil.ignore_patterns("__pycache__"))
         for i, prompt in enumerate(R4_PROMPTS, 1):
+            ran = i
             with (work / f"turn{i}.out").open("w") as out, (work / f"turn{i}.err").open("w") as err:
-                subprocess.run(["agy", "-p", "--output-format", "stream-json", "--dangerously-skip-permissions",
-                                "--print-timeout", "300s", prompt],
-                               stdout=out, stderr=err, stdin=subprocess.DEVNULL, cwd=record["repos"]["a"], env=env)
+                rc = subprocess.run(r4_args(prompt), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                    cwd=record["repos"]["a"], env=env).returncode
+            if rc != 0 and not (work / f"turn{i}.out").read_text().strip():
+                break                                     # agy refused the call itself: don't spend the other turns
     finally:
         if live.exists():
             shutil.rmtree(live)
         backup.rename(live)
-    result = {"turns": len(R4_PROMPTS), "owner_plugin_restored": tree_digest(live) == before,
+    result = {"turns": ran, "owner_plugin_restored": tree_digest(live) == before,
               "owner_nexus_unchanged": owner_nexus_stamp() == stamp}
     print(json.dumps(result))
     return 0 if result["owner_plugin_restored"] else 1
