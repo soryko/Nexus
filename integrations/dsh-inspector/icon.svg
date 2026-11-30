@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <path fill="#324450" d="M8 4h24v33l-5-3-4 3-4-3-4 3-7-3z"/>
-  <path stroke="#F2F4F0" stroke-width="2.5" stroke-linecap="round" d="M14 12h12m-12 6h8"/>
-  <path stroke="#EDB65C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m15 26 4 3 7-7"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <rect x="3" y="3" width="30" height="30" rx="7" fill="#211F1C" stroke="#2C2924" stroke-width="1.5"/>
+  <path d="M12.5 11.5v13M12.5 18h8c2.2 0 3.3-1.6 3.3-3.8v-.7" stroke="#9B9589" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="12.5" cy="11.5" r="2.6" fill="#ECEAE3"/>
+  <circle cx="12.5" cy="24.5" r="2.6" fill="#9B9589"/>
+  <circle cx="23.8" cy="12.5" r="3.1" fill="#C99746"/>
+  <circle cx="23.8" cy="24.5" r="2.3" stroke="#4DB6A4" stroke-width="1.6"/>
+  <path d="M15.4 24.5h6.1" stroke="#4DB6A4" stroke-width="1.6" stroke-dasharray="2 2" stroke-linecap="round"/>
 </svg>
