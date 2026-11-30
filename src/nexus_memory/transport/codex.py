@@ -8,12 +8,14 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from mcp.server import MCPServer
-from mcp.types import ToolAnnotations
-from pydantic import Field
+# The MCP SDK and pydantic cost about half a second to import. Antigravity's recall hook is a fresh
+# process per prompt that needs only FencedSearch, under the 4 s ceiling and the 1 s cold budget,
+# so they are imported inside the functions that build MCP tools.
+if TYPE_CHECKING:
+    from mcp.server import MCPServer
 
 from nexus_memory.domain.errors import OperationFailure, RepositoryMismatch
 from nexus_memory.domain.models import SPACE, SearchHit, SearchQuery, space_of
@@ -233,6 +235,9 @@ def register_hooks(server: MCPServer, service: MemoryService | FencedSearch, che
     launch lets the model search, read history and file records on its own judgment; the guard
     then only keeps every read inside the verified checkout.
     """
+    from mcp.types import ToolAnnotations
+    from pydantic import Field
+
     common_dir = locate_without_git(checkout)
     token = read_token(common_dir) if common_dir else None
     sessions: OrderedDict[str, _Session] = OrderedDict()
@@ -412,6 +417,8 @@ def register_unenrolled(server: MCPServer, line: str = UNENROLLED_LINE) -> None:
     The first recall of each session returns one visible line; every later call returns nothing.
     There is nothing to disclose because no store is opened and no memory tool exists.
     """
+    from mcp.types import ToolAnnotations
+
     told: OrderedDict[str, None] = OrderedDict()
     lock = threading.Lock()
     annotations = ToolAnnotations(read_only_hint=True, destructive_hint=False,

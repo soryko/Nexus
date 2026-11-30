@@ -986,6 +986,10 @@ def test_mcp_gateway_serves_a_catalog_repo_through_the_fence(tmp_path: Path) -> 
             assert saved.is_error is False, saved.content
             other = {**record, "idempotency_key": "g2", "content": "subagent write"}
             assert code(await client.call_tool("record", other, meta=subagent)) == "space_read_only"
+            # Root needs positive evidence: no _meta, or a parent id, is a read-only (delegated) call.
+            assert code(await client.call_tool("record", {**other, "idempotency_key": "g3"})) == "space_read_only"
+            child = {**CONV_META, "antigravity.google/parent_conversation_id": "conv-0"}
+            assert code(await client.call_tool("record", {**other, "idempotency_key": "g4"}, meta=child)) == "space_read_only"
             found = await client.call_tool("search", {"query": "gwkestrel"}, meta=subagent)
             assert json.loads(found.content[0].text)["hits"]
             # An interrupted disable (catalog off, registry not yet denied) is enforced by the fence itself;
@@ -1035,7 +1039,13 @@ def test_hooks_reach_a_catalog_repo_only_through_the_fence(tmp_path: Path) -> No
     assert hook("recall", prompt) == {"injectSteps": []}            # creates the space; nothing stored yet
     catalog = home / ".local/share/nexus-memory/project-scopes-v1/catalog.sqlite3"
     with sqlite3.connect(catalog) as db:                            # a hook's grant only ever reads
-        assert db.execute("SELECT DISTINCT role FROM sessions").fetchall() == [("delegated",)]
+        # The hook ends its session after the read, so the role is checked in the operation log,
+        # which keeps a digest of each launch command (Catalog._operation).
+        import hashlib
+        delegated = hashlib.sha256(json.dumps(["launch", "local", "delegated"], separators=(",", ":")).encode()).hexdigest()
+        launches = db.execute("SELECT digest FROM operations WHERE key LIKE 'launch:%'").fetchall()
+        assert launches and set(launches) == {(delegated,)}
+        assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)   # and left no session behind
     owner("mode", repo, "maintain")
     params = StdioServerParameters(command=sys.executable, args=["-I", "-B", str(SCRIPTS_DIR / "mcp_gateway.py")],
                                    env=env, cwd=PLUGIN_ROOT)

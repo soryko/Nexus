@@ -61,6 +61,7 @@ LEASE_TTL_SECONDS = 10.0
 # conversation, which may be another project.
 CONVERSATION_META = "antigravity.google/conversation_id"
 ROOT_CONVERSATION_META = "antigravity.google/root_conversation_id"
+PARENT_CONVERSATION_META = "antigravity.google/parent_conversation_id"
 # The read-only tools the Atlas MCP App (tools/mcp_apps_ui/src/atlas.js) calls itself. Those calls
 # come from the app, not the model, so no PreToolUse hook writes a host lease for them. A leased
 # open_atlas grants them lease-free for its project only, for a fixed window that use does not
@@ -160,6 +161,35 @@ def _diagnostic_status_result(
         structured_content=payload,
         content=[types.TextContent(type="text", text=json.dumps(payload))],
     )
+
+
+TRACE_ENV = "NEXUS_GATEWAY_TRACE"
+
+
+def _trace(event: str, **fields: Any) -> None:
+    """Test-only: when NEXUS_GATEWAY_TRACE names an absolute file, append one JSON line saying how a
+    call's admission went. It carries the host's capability, roots and lease outcomes and an error's
+    type and text, never tool arguments or memory content. Unset (the default), it does nothing."""
+    path = os.environ.get(TRACE_ENV)
+    if not path or not os.path.isabs(path):
+        return
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "a") as file:
+            file.write(json.dumps({"t": round(time.time(), 3), "event": event, **fields}, default=str) + "\n")
+    except OSError:
+        pass
+
+
+def _client_facts(ctx: Any) -> dict[str, Any]:
+    params = getattr(ctx.session, "client_params", None)
+    info = getattr(params, "client_info", None) or getattr(params, "clientInfo", None)
+    request = getattr(ctx, "params", None)
+    meta = request.get("_meta") if isinstance(request, dict) else getattr(request, "meta", None)
+    if not isinstance(meta, dict):
+        meta = getattr(ctx, "meta", None)
+    return {"client": getattr(info, "name", None), "client_version": getattr(info, "version", None),
+            "meta_keys": sorted(meta) if isinstance(meta, dict) else []}
 
 
 def denied(code: str = "project_scope_unavailable", message: str | None = None) -> types.CallToolResult:
@@ -348,11 +378,15 @@ class GuardedService:
         meta = params.get("_meta") if isinstance(params, dict) else getattr(params, "meta", None)
         if not isinstance(meta, dict):
             meta = getattr(ctx, "meta", None)
+        # Root only on positive evidence: Antigravity sends both ids on every call (2.35.0,
+        # benchmarks/agy_correlation), equal in the root conversation, and adds a parent id inside a
+        # subagent. Anything else, including a call with no _meta at all, gets a read-only grant.
         if isinstance(meta, dict):
             own, root = meta.get(CONVERSATION_META), meta.get(ROOT_CONVERSATION_META)
-            if isinstance(own, str) and isinstance(root, str) and own and root and own != root:
-                return "delegated"
-        return "root"
+            if (isinstance(own, str) and isinstance(root, str) and own and own == root
+                    and not meta.get(PARENT_CONVERSATION_META)):
+                return "root"
+        return "delegated"
 
     def _broker(self, project: Any, role: str) -> Any:
         from nexus_memory.transport.harnesses.generic import resume
@@ -457,21 +491,37 @@ class GuardedService:
             return await call_next(ctx)
 
         tool_name = self._tool_name(ctx)
+        steps: dict[str, Any] = {"tool": tool_name}
         async with self.lock:
             if self.changed:
+                _trace("refused", **steps, reason="connection_poisoned")
                 return denied()
             host_lease_mode = False
             try:
+                if os.environ.get(TRACE_ENV):
+                    steps.update(_client_facts(ctx))
                 epoch = self.generation
                 _refuse_git_env_overrides()
-                has_roots_cap = ctx.session.check_client_capability(
+                # A 2026-07-28 connection forbids server-initiated requests, so roots/list can never be
+                # sent even when the client declares roots (agy CLI 1.5.17 does both; R4 probe, 29 Nov):
+                # treat it as roots-less and admit through the hook's lease. A roots reply that fails or
+                # stalls on a channel that can carry it still refuses.
+                can_ask = getattr(ctx.session, "can_send_request", True)
+                has_roots_cap = can_ask and ctx.session.check_client_capability(
                     types.ClientCapabilities(roots=types.RootsCapability())
                 )
+                steps["can_send_request"] = can_ask
+                steps["has_roots_cap"] = has_roots_cap
                 if has_roots_cap:
-                    with anyio.fail_after(3):
-                        roots = await ctx.session.list_roots()
+                    try:
+                        with anyio.fail_after(3):
+                            roots = await ctx.session.list_roots()
+                    except BaseException as error:
+                        steps["roots"] = type(error).__name__
+                        raise
 
                     root_list = getattr(roots, "roots", []) or []
+                    steps["roots"] = len(root_list)
                     if len(root_list) == 0:
                         if self.project is None and tool_name == "status":
                             return _diagnostic_status_result(
@@ -494,6 +544,7 @@ class GuardedService:
                 else:
                     host_lease_mode = True
                     lease_state, leased_path, lease_msg = _consume_host_lease(self._request_conversation(ctx))
+                    steps["lease"] = lease_state
                     if lease_state == "ambiguous":
                         if tool_name == "status":
                             return _diagnostic_status_result(
@@ -581,6 +632,7 @@ class GuardedService:
                     self._grant_ui(ctx, tool_name, project)
 
             except Exception as error:
+                _trace("refused", **steps, error_type=type(error).__name__, error=str(error)[:300])
                 if self.project is not None and not host_lease_mode:
                     if not isinstance(error, ConcurrentRootsChange):
                         self.changed = True
@@ -588,6 +640,7 @@ class GuardedService:
                 if tool_name == "status" and isinstance(error, ScopeError):
                     return _diagnostic_status_result(scope_state="invalid", message=str(error))
                 return denied()
+            _trace("admitted", **steps)
             if self.project is not None and self.project.catalog is not None:
                 return await self._catalog_call(ctx, tool_name, self.project)
             return await call_next(ctx)

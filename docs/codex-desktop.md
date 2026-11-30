@@ -38,6 +38,34 @@ Keep host paths out of shared Git configuration. A new worktree must receive the
 project configuration through the normal local setup; Git does not copy ignored
 files. Do not install a global fixed-project endpoint in unrelated projects.
 
+## Catalog repos
+
+A repo in the project catalog has no database path of its own. Start its server through the
+project launcher instead of a fixed `--db`, and use the same hooks as below:
+
+```toml
+[mcp_servers.nexus_memory]
+command = "/absolute/nexus-memory/.venv/bin/python"
+args = ["-I", "/absolute/project-scopes-v1/bin/launcher.py", "codex",
+        "/absolute/nexus-memory/.venv/bin/nexus-memory",
+        "--expected-project", "/absolute/project"]
+startup_timeout_sec = 60
+tool_timeout_sec = 10
+required = false
+```
+
+- **What the launcher does:** it resolves the repo from the directory Codex starts it in, and refuses if that differs from `--expected-project`. It then mints a one-time session grant with the `nexus-memory-admin` command beside the runtime, and starts the server on it. The server deletes the grant file once it has read it.
+- **The repo's mode sets what the session may do.** Set the mode with `launcher.py mode <repo> recall|maintain`.
+  - In recall-only mode, `codex_session_start` gives the recall-only cue and every write is refused.
+  - In maintain mode, writes go to this repo's project space only.
+  - A repo that is off does not start, and Codex carries on without Nexus (`required = false`).
+- **Timeouts:** the recall hook gets the full 4 s ceiling. Startup allows 60 s because the first open of a repo creates its project space.
+- **Tested** by `tests/transport/test_codex_catalog_launch.py`: the launch is exactly the one above, over MCP stdio, against the Phase 3 gate fixture. No real Codex session has run it yet.
+
+**Two limits on Codex CLI 0.169.0.** Both come from the hook schemas embedded in the 0.169.0 binary. Neither has been seen in a real session.
+- **Subagents can write in maintain mode.** Codex declares `agent_id` and `agent_type` in its `PreToolUse` input. Nexus does not use them for Codex yet, and every session of a repo shares one root grant. Keep a repo at recall-only while you use Codex subagents in it.
+- **No automatic maintenance.** Codex declares a `Stop` command hook: its input carries `turn_id`, `last_assistant_message` and a transcript path, and its output may block the stop with a reason. Nexus installs no Stop hook for Codex, because none has been observed firing and its transcript is a compressed rollout that the Claude check cannot read. Saves happen only when the model or the user asks.
+
 ## Hooks
 
 Add these to the same file. Review the exact definitions in Codex's hook trust UI
@@ -62,7 +90,7 @@ type = "mcp_tool"
 server = "nexus_memory"
 tool = "codex_recall"
 input = { cwd = "${cwd}", session_id = "${session_id}", prompt = "${prompt}" }
-timeout = 2
+timeout = 4
 statusMessage = "Checking Nexus memory candidates"
 ```
 

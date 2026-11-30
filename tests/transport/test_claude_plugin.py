@@ -27,20 +27,24 @@ def test_manifest_names_the_plugin_and_bundles_no_server() -> None:
 def test_hook_wiring_events_tools_inputs_and_timeouts() -> None:
     config = hooks()
     assert set(config) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"}
-    # Per-prompt and per-tool hooks stay fast; the Stop check may run git and gets a little more.
-    every = [h for event, groups in config.items() if event != "Stop" for group in groups for h in group["hooks"]]
-    assert all(h["timeout"] <= 2 for h in every)
+    # No hook may exceed the plan's 4 s recall ceiling. Recall gets all of it; Stop runs git and
+    # gets the same; the per-session and per-tool hooks stay at 2 s.
+    every = [h for groups in config.values() for group in groups for h in group["hooks"]]
+    assert all(h["timeout"] <= 4 for h in every)
     stop, = config["Stop"][0]["hooks"]
-    assert stop["type"] == "command" and stop["timeout"] <= 5 and "stop.py" in stop["command"]
+    assert stop["type"] == "command" and "stop.py" in stop["command"]
     start, = config["SessionStart"][0]["hooks"]
-    assert start["type"] == "command"  # mcp_tool is unavailable at SessionStart (observed, 2.1.316)
+    assert start["type"] == "command" and start["timeout"] <= 2  # mcp_tool is unavailable at SessionStart (observed, 2.1.316)
     recall, = config["UserPromptSubmit"][0]["hooks"]
-    assert (recall["type"], recall["server"], recall["tool"]) == ("mcp_tool", "nexus-memory", "nexus_recall")
+    assert (recall["type"], recall["server"], recall["tool"], recall["timeout"]) == ("mcp_tool", "nexus-memory", "nexus_recall", 4)
     assert set(recall["input"]) == {"session_id", "cwd", "prompt"}
-    pre, = config["PreToolUse"][0]["hooks"]
+    pre, guard = config["PreToolUse"][0]["hooks"]
     assert (pre["type"], pre["server"], pre["tool"]) == ("mcp_tool", "nexus-memory", "nexus_pre_tool")
     # Only listed inputs arrive; the engine denies without session_id and cwd.
     assert set(pre["input"]) == {"session_id", "cwd", "tool_name", "tool_input"}
+    # The subagent guard is a command hook: it needs the whole input, where agent_id may be absent.
+    assert guard["type"] == "command" and "subagent_guard.py" in guard["command"]
+    assert pre["timeout"] <= 2 and guard["timeout"] <= 2
     assert config["PreToolUse"][0]["matcher"] == "mcp__nexus-memory__.*"
 
 

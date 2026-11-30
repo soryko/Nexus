@@ -35,8 +35,9 @@ export async function openSource({sources,tools,header,workspace}){
   const facts=await runtime.facts({scope})
   const {readGrant:grant}=await runtime.project({scope,sourceInstanceKey,expectedRevision:facts.revision,includeProjection:false,mode:'routed',maxCharacters:1000})
   const route={id:sourceInstanceKey+'/recall',sourceInstanceKey,sourceRouteId:'recall',readGrantId:grant.id}
-  const search=(query,ws=workspace)=>attempt(async()=>(await runtime.query({view:{id:'fixture',scope:{...scope,workspaceId:ws}},grant,route,input:{query}})).items.map(i=>i.text))
+  const query=(query,ws=workspace)=>attempt(()=>runtime.query({view:{id:'fixture',scope:{...scope,workspaceId:ws}},grant,route,input:{query}}))
+  const search=async(q,ws=workspace)=>{const r=await query(q,ws);return r.ok?{ok:true,value:r.value.items.map(i=>i.text)}:r}
   const tool=tools.get('nexus_remember')
   const save=(who,content)=>attempt(()=>tool.execute({content,category:'decision'},{agent:{id:who,session:{header:header[who]}}}))
-  return {runtime,scope,grant,route,sourceInstanceKey,search,save}
+  return {runtime,scope,grant,route,sourceInstanceKey,query,search,save}
 }

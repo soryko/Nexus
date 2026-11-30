@@ -64,8 +64,11 @@ it('lets an owner disable reach the open session, and re-enable does not revive 
  expect(r.before.ok,r.before.error).toBe(true)
  expect(r.disabledSave).toMatchObject(refused('grant_revoked'))
  expect(r.enabledSearch).toEqual({ok:true,value:['Decision before the owner disabled the repo']})
- // The open read session delivers nothing once disabled (the Source reports no hits, not the text).
+ // The open read session delivers nothing once disabled: no hits, no text, and the reason instead.
+ // mnemon's recall passes the Evidence's `unavailable` line to the model.
  expect(r.disabledSearch).toEqual({ok:true,value:[]})
+ expect(r.enabledQuery.value.unavailable).toBeUndefined()
+ expect(r.disabledQuery.value.unavailable).toMatch(/^Nexus memory: unavailable: this session no longer has access to the repo\. Its owner turned Nexus off .*\(grant_revoked\)$/)
  expect(r.reenabledSave).toMatchObject(refused('grant_revoked'))
  expect(r.ownerStatus).toBe('Recall + maintain')
 },240000)

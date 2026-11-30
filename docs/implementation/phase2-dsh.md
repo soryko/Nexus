@@ -39,5 +39,6 @@ Every scenario boots the writer host under the real DSH Loader against a disposa
 ## Known gaps carried into Phase 3
 
 - No real DSH turn has run a recall through mnemon. Both real turns only saved.
-- A search on a disabled repo returns an empty result rather than an error, because mnemon swallows `grant_revoked`. No text leaks, but the owner gets no reason.
+- ~~A search on a disabled repo returns an empty result rather than an error, because mnemon swallows `grant_revoked`. No text leaks, but the owner gets no reason.~~
+  **Corrected 28 November:** this was wrong. The test read only the result's items. The Source's Evidence also carries `unavailable: "Nexus memory: unavailable: grant_revoked"`, and mnemon's `recall` passes that field on. The reason was there, as a bare code. Phase 3 makes it readable.
 - No Linux run of any of this. It is first exercised when the stack reaches `main`, or in a later replay.
