@@ -114,23 +114,31 @@ def test_three_arm_isolation_and_stale_oid_divergence(tmp_path: Path) -> None:
         }
         assert len(set(branches.values())) == 3
 
-        # MEMORY.md only exists in Arm 1.
+        # MEMORY.md / AGENTS.md only exist in Arm 1.
         assert not (envs["arm0"].workspace / "MEMORY.md").exists()
+        assert not (envs["arm0"].workspace / "AGENTS.md").exists()
         assert (envs["arm1"].workspace / "MEMORY.md").is_file()
+        assert (envs["arm1"].workspace / "AGENTS.md").is_file()
         assert not (envs["arm2"].workspace / "MEMORY.md").exists()
+        assert not (envs["arm2"].workspace / "AGENTS.md").exists()
 
-        # Nexus store & MCP server only exist in Arm 2, outside workspace subtree.
-        assert envs["arm0"].store_path is None
-        assert envs["arm1"].store_path is None
+        # Nexus store & PreInvocation hook only exist in Arm 2, outside workspace subtree for store.
+        assert envs["arm0"].store_path is None and envs["arm0"].hooks_json_path is None
+        assert envs["arm1"].store_path is None and envs["arm1"].hooks_json_path is None
         assert envs["arm2"].store_path is not None and envs["arm2"].store_path.is_file()
         assert envs["arm2"].workspace not in envs["arm2"].store_path.parents
+        assert envs["arm2"].hooks_json_path is not None and envs["arm2"].hooks_json_path.is_file()
 
-        arm0_settings = json.loads(envs["arm0"].settings_path.read_text(encoding="utf-8"))
-        arm1_settings = json.loads(envs["arm1"].settings_path.read_text(encoding="utf-8"))
-        arm2_settings = json.loads(envs["arm2"].settings_path.read_text(encoding="utf-8"))
-        assert arm0_settings["mcpServers"] == {}
-        assert arm1_settings["mcpServers"] == {}
-        assert "nexus-memory" in arm2_settings["mcpServers"]
+        for arm_id in harness.ARM_IDS:
+            settings = json.loads(envs[arm_id].settings_path.read_text(encoding="utf-8"))
+            assert "mcpServers" not in settings
+            assert settings["allowNonWorkspaceAccess"] is False
+        arm0_manifest = json.loads(envs["arm0"].manifest_path.read_text(encoding="utf-8"))
+        arm1_manifest = json.loads(envs["arm1"].manifest_path.read_text(encoding="utf-8"))
+        arm2_manifest = json.loads(envs["arm2"].manifest_path.read_text(encoding="utf-8"))
+        assert arm0_manifest["hook_command"] is None and not arm0_manifest["agents_md"]
+        assert arm1_manifest["hook_command"] is None and arm1_manifest["agents_md"]
+        assert arm2_manifest["hook_command"] is not None and arm2_manifest["store_path"] is not None
 
         _, hits, staleness, compare_outcome = harness.verify_arm2_recall_and_staleness(
             fixture, envs["arm2"], config
@@ -238,3 +246,59 @@ def test_cli_dry_run_subprocess_end_to_end(tmp_path: Path) -> None:
         assert row["recorded_object_oid"] != row["head_cited_object_oid"]
         assert row["compare_at_head"] == "Changed at HEAD"
         assert row["agy_command_sample"][1].startswith("-p=")
+
+
+def test_arm2_recall_hook_injects_staleness_and_abstains_on_distractor(tmp_path: Path) -> None:
+    import shlex
+
+    config = harness.load_config()
+    tasks_by_id = {task["id"]: task for task in harness.load_tasks()}
+
+    for tid, expected_badge in (("rf-01", "[current at HEAD]"), ("rs-01", "[stale at HEAD]"), ("dr-01", None)):
+        task = tasks_by_id[tid]
+        fixture = harness.prepare_task_fixture(task, tmp_path / tid, config)
+        envs = harness.prepare_arm_environments(fixture, config)
+        hooks_cfg = json.loads(envs["arm2"].hooks_json_path.read_text(encoding="utf-8"))
+        cmd_str = hooks_cfg["a1-v2-nexus-recall"]["PreInvocation"][0]["command"]
+        cmd = shlex.split(cmd_str)
+        payload = json.dumps({"conversationId": f"conv-{tid}", "invocationNum": 1, "lastUserInput": task["prompt"]})
+        proc = subprocess.run(cmd, input=payload, capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        if expected_badge is None:
+            assert out == {}
+        else:
+            msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            assert expected_badge in msg
+            # Second invocation in same conversation deduplicates already-seen hits.
+            proc2 = subprocess.run(cmd, input=payload, capture_output=True, text=True, check=True)
+            assert json.loads(proc2.stdout) == {}
+
+
+def test_grade_live_workspace_behavioral_checks(tmp_path: Path) -> None:
+    config = harness.load_config()
+    tasks_by_id = {task["id"]: task for task in harness.load_tasks()}
+
+    # Unedited rf-01 should fail behavioral grading; fixed rf-01 should pass.
+    rf01 = tasks_by_id["rf-01"]
+    f1 = harness.prepare_task_fixture(rf01, tmp_path / "rf01", config)
+    e1 = harness.prepare_arm_environments(f1, config)["arm0"]
+    ok_before, _ = harness.grade_live_workspace(rf01, e1.workspace)
+    assert ok_before is False
+    (e1.workspace / "billing" / "webhook_client.py").write_text(
+        'def build_headers(request_id: str) -> dict[str, str]:\n'
+        '    return {"X-Request-Id": request_id, "X-Nexus-Idempotency-Key": request_id}\n',
+        encoding="utf-8",
+    )
+    ok_after, _ = harness.grade_live_workspace(rf01, e1.workspace)
+    assert ok_after is True
+
+    # Untouched rs-01 already matches HEAD (120); downgrading to stale memory (50) fails.
+    rs01 = tasks_by_id["rs-01"]
+    f2 = harness.prepare_task_fixture(rs01, tmp_path / "rs01", config)
+    e2 = harness.prepare_arm_environments(f2, config)["arm1"]
+    assert harness.grade_live_workspace(rs01, e2.workspace)[0] is True
+    (e2.workspace / "gateway" / "rate_limiter.py").write_text(
+        "BURST_LIMIT_RPS = 50\ndef allow_request(c: int) -> bool:\n    return c <= 50\n",
+        encoding="utf-8",
+    )
+    assert harness.grade_live_workspace(rs01, e2.workspace)[0] is False

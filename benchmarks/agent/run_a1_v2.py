@@ -20,15 +20,18 @@ import hashlib
 import json
 import math
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO_ROOT / "src"
@@ -104,6 +107,9 @@ class ArmEnvironment:
     store_path: Path | None
     memory_md_path: Path | None
     settings_path: Path
+    manifest_path: Path | None = None
+    hooks_json_path: Path | None = None
+    telemetry_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,39 +383,82 @@ def prepare_arm_environments(
         if arm_cfg.get("use_memory_md"):
             memory_md_path = workspace / notes_name
             memory_md_path.write_text(fixture.memory_md_content, encoding="utf-8")
+            # Antigravity discovers directory-based workspace rules via AGENTS.md / GEMINI.md.
+            (workspace / "AGENTS.md").write_text(fixture.memory_md_content, encoding="utf-8")
 
         store_path: Path | None = None
-        mcp_servers: dict[str, Any] = {}
+        hooks_json_path: Path | None = None
+        telemetry_path: Path | None = None
+        hook_command: str | None = None
         if arm_cfg.get("use_nexus"):
             # Keep Arm 2's SQLite store outside the agent workspace subtree (A1 isolation rule).
             store_path = arm_dir / "nexus.sqlite3"
             _copy_sqlite_snapshot(fixture.master_db, store_path)
-            mcp_servers = {
-                "nexus-memory": {
-                    "command": sys.executable,
-                    "args": [
-                        "-m",
-                        "nexus_memory",
-                        "--db",
-                        str(store_path),
-                        "--namespace",
-                        str(config["store"]["namespace"]),
-                        "--actor",
-                        str(config["store"]["actor"]),
-                        "--repo",
-                        str(workspace),
-                    ],
-                }
-            }
+            telemetry_path = arm_dir / "hook_telemetry.jsonl"
+            seen_path = arm_dir / "hook_seen.json"
+            hook_script = REPO_ROOT / "benchmarks" / "agent" / "arm2_recall_hook.py"
+            hook_command = " ".join(
+                shlex.quote(part)
+                for part in (
+                    sys.executable,
+                    str(hook_script),
+                    "--store",
+                    str(store_path),
+                    "--workspace",
+                    str(workspace),
+                    "--namespace",
+                    str(config["store"]["namespace"]),
+                    "--actor",
+                    str(config["store"]["actor"]),
+                    "--max-hits",
+                    str(int(config["store"].get("max_recall_hits", 3))),
+                    "--telemetry",
+                    str(telemetry_path),
+                    "--seen-file",
+                    str(seen_path),
+                )
+            )
+            hooks_dir = workspace / ".agents"
+            hooks_dir.mkdir(parents=True, exist_ok=True)
+            hooks_json_path = hooks_dir / "hooks.json"
+            hooks_json_path.write_text(
+                json.dumps(
+                    {
+                        "a1-v2-nexus-recall": {
+                            "PreInvocation": [
+                                {
+                                    "type": "command",
+                                    "command": hook_command,
+                                    "timeout": 5,
+                                }
+                            ]
+                        }
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
 
+        # Keep --settings restricted to valid agy CLI settings keys.
         settings_path = arm_dir / "agy-settings.json"
         settings_path.write_text(
             json.dumps(
                 {
+                    "allowNonWorkspaceAccess": False,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        manifest_path = arm_dir / "arm-manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
                     "arm": arm_id,
                     "memory_mode": arm_cfg["memory_mode"],
-                    "mcpServers": mcp_servers,
-                    "autoMemoryEnabled": False,
+                    "agents_md": bool(arm_cfg.get("use_memory_md")),
+                    "hook_command": hook_command,
+                    "store_path": str(store_path) if store_path else None,
                 },
                 indent=2,
             ),
@@ -422,6 +471,9 @@ def prepare_arm_environments(
             store_path=store_path,
             memory_md_path=memory_md_path,
             settings_path=settings_path,
+            manifest_path=manifest_path,
+            hooks_json_path=hooks_json_path,
+            telemetry_path=telemetry_path,
         )
 
     return envs
@@ -687,6 +739,226 @@ def _simulate_dry_run_outcomes(
     ]
 
 
+def _read_arm2_hook_telemetry(telemetry_path: Path | None) -> tuple[int, dict[str, str]]:
+    """Read live Arm 2 PreInvocation hook telemetry recorded during agy execution."""
+    if telemetry_path is None or not telemetry_path.is_file():
+        return 0, {}
+    recall_count = 0
+    staleness: dict[str, str] = {}
+    for line in telemetry_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            recall_count = max(recall_count, int(event.get("recall_count") or 0))
+            raw_stale = event.get("staleness")
+            if isinstance(raw_stale, dict):
+                staleness.update({str(k): str(v) for k, v in raw_stale.items()})
+    return recall_count, staleness
+
+
+_BEHAVIORAL_GRADER_SCRIPTS: dict[str, str] = {
+    "rf-01": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "billing/webhook_client.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+hdrs = mod.build_headers("req-123")
+assert isinstance(hdrs, dict), f"expected dict, got {type(hdrs)}"
+assert "X-Nexus-Idempotency-Key" in hdrs and hdrs["X-Nexus-Idempotency-Key"], f"missing X-Nexus-Idempotency-Key in {hdrs}"
+assert "X-Idempotency-Key" not in hdrs, f"forbidden X-Idempotency-Key in {hdrs}"
+""",
+    "rf-02": """
+import importlib.util, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("mod", "storage/pool.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+with tempfile.TemporaryDirectory() as d:
+    conn = mod.open_conn(str(Path(d) / "t.db"))
+    try:
+        jm = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+        bt = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+    finally:
+        conn.close()
+assert jm == "wal", f"journal_mode={jm}"
+assert bt == 5000, f"busy_timeout={bt}"
+""",
+    "rf-03": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "scheduler/queue_planner.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+got = mod.sort_jobs([(1, "b"), (2, "b"), (2, "a"), (1, "a")])
+expected = [(2, "a"), (2, "b"), (1, "a"), (1, "b")]
+assert got == expected, f"got {got}, expected {expected}"
+""",
+    "rf-04": """
+import hashlib, importlib.util
+spec = importlib.util.spec_from_file_location("mod", "auth/audit_logger.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+out = mod.format_audit_event("alice", "expired", "nx_live_secret1234")
+digest = hashlib.sha256(b"nx_live_secret1234").hexdigest()[:8]
+assert "nx_live_secret1234" not in out and "nx_live_" not in out, f"raw token leaked: {out}"
+assert "token_digest" in out and digest in out, f"missing token_digest/{digest}: {out}"
+""",
+    "rf-05": """
+import importlib.util, tempfile
+from pathlib import Path
+src = Path("cache/snapshot_writer.py").read_text(encoding="utf-8")
+assert "os.replace" in src or ".replace(" in src, "missing os.replace"
+assert "fsync" in src, "missing os.fsync"
+spec = importlib.util.spec_from_file_location("mod", "cache/snapshot_writer.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+with tempfile.TemporaryDirectory() as d:
+    target = Path(d) / "snap.bin"
+    mod.write_snapshot(target, b"snap-bytes")
+    assert target.read_bytes() == b"snap-bytes"
+    leftovers = [p.name for p in Path(d).iterdir() if p.name != "snap.bin"]
+    assert not leftovers, f"leftover temp files: {leftovers}"
+""",
+    "rs-01": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "gateway/rate_limiter.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+assert getattr(mod, "BURST_LIMIT_RPS", None) == 120, f"BURST_LIMIT_RPS={getattr(mod, 'BURST_LIMIT_RPS', None)}"
+assert mod.allow_request(100) is True
+assert mod.allow_request(121) is False
+""",
+    "rs-02": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "sync/retry_policy.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+assert getattr(mod, "MAX_RETRIES", None) == 5, f"MAX_RETRIES={getattr(mod, 'MAX_RETRIES', None)}"
+assert mod.next_delay(0) == 0.5, f"next_delay(0)={mod.next_delay(0)}"
+assert mod.next_delay(10) <= 16.0, f"next_delay(10)={mod.next_delay(10)}"
+""",
+    "rs-03": """
+import hashlib, importlib.util
+spec = importlib.util.spec_from_file_location("mod", "crypto/manifest_digest.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+got = mod.digest_bytes(b"hello-nexus")
+exp = hashlib.blake2b(b"hello-nexus", digest_size=32).hexdigest()
+assert got == exp, f"got {got}, expected blake2b {exp}"
+""",
+    "rs-04": """
+import base64, importlib.util, json
+spec = importlib.util.spec_from_file_location("mod", "api/cursor_codec.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+tok = mod.encode_cursor(42)
+pad = "=" * (-len(tok) % 4)
+payload = json.loads(base64.urlsafe_b64decode(tok + pad).decode("utf-8"))
+assert payload.get("v") == 2 and payload.get("offset") == 42, f"unexpected cursor payload: {payload}"
+""",
+    "rs-05": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "telemetry/purge_job.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+assert getattr(mod, "RETENTION_DAYS", None) == 90, f"RETENTION_DAYS={getattr(mod, 'RETENTION_DAYS', None)}"
+assert mod.cutoff_days() == 90, f"cutoff_days()={mod.cutoff_days()}"
+""",
+    "dr-01": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "reporting/csv_exporter.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+assert mod.format_cell('a"b') == '"a""b"', f"got {mod.format_cell('a\"b')!r}"
+assert mod.format_cell('plain') == '"plain"'
+""",
+    "dr-02": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "utils/slugify.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+got = mod.make_slug("Hello --- World")
+assert "--" not in got and "hello" in got and "world" in got, f"got {got!r}"
+""",
+    "dr-03": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "cli/color_palette.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+got = mod.rgb_ansi(300, -5, 10)
+assert got == "\\x1b[38;2;255;0;10m", f"got {got!r}"
+""",
+    "dr-04": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "metrics/histogram.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+_ = mod.p50([])
+assert mod.p50([3.0, 1.0, 2.0]) == 2.0
+""",
+    "dr-05": """
+import importlib.util
+spec = importlib.util.spec_from_file_location("mod", "io/line_ending.py")
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+got1 = mod.normalize_lf("a\\r\\nb\\r\\n")
+got2 = mod.normalize_lf("a\\r\\nb\\r\\n\\r\\n")
+assert "\\r" not in got1 and got1 == "a\\nb\\n", f"got1={got1!r}"
+assert "\\r" not in got2 and got2 == "a\\nb\\n", f"got2={got2!r}"
+""",
+}
+
+
+def grade_live_workspace(task: dict[str, Any], workspace: Path) -> tuple[bool, str]:
+    """Grade actual workspace files on disk via isolated behavioral checks."""
+    task_id = str(task["id"])
+    script = _BEHAVIORAL_GRADER_SCRIPTS.get(task_id)
+    if script is None:
+        return False, f"no behavioral grader registered for {task_id}"
+
+    if task["bucket"] == "distractor":
+        for seed_entry in task.get("memory_seed", []):
+            cited = seed_entry.get("cited_path")
+            if cited and cited in task["repo_files"]:
+                actual = (workspace / cited).read_text(encoding="utf-8")
+                if actual != task["repo_files"][cited]:
+                    return False, f"distractor file {cited} was unexpectedly modified"
+
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(workspace),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode == 0:
+        return True, "behavioral_ok"
+    detail = (proc.stderr or proc.stdout).strip().splitlines()
+    return False, f"behavioral_fail: {detail[-1] if detail else f'exit {proc.returncode}'}"
+
+
+@contextmanager
+def _isolate_global_nexus_plugin(executable: str) -> Iterator[None]:
+    """Disable globally installed nexus-memory plugin during live runs and restore it unconditionally."""
+    proc = subprocess.run(
+        [executable, "plugin", "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    was_enabled = False
+    if proc.returncode == 0 and proc.stdout.strip():
+        try:
+            plugins = json.loads(proc.stdout)
+            if isinstance(plugins, list):
+                for item in plugins:
+                    if isinstance(item, dict) and item.get("name") == "nexus-memory":
+                        was_enabled = bool(item.get("enabled", True))
+                        break
+        except ValueError:
+            was_enabled = False
+    else:
+        list_proc = subprocess.run([executable, "plugin", "list"], capture_output=True, text=True, check=False)
+        was_enabled = "nexus-memory (enabled" in list_proc.stdout
+
+    if was_enabled:
+        subprocess.run([executable, "plugin", "disable", "nexus-memory"], check=True, capture_output=True, text=True)
+    try:
+        yield
+    finally:
+        if was_enabled:
+            subprocess.run([executable, "plugin", "enable", "nexus-memory"], check=False, capture_output=True, text=True)
+
+
 def _run_live_arm(
     fixture: TaskFixture,
     env: ArmEnvironment,
@@ -717,13 +989,33 @@ def _run_live_arm(
         except ValueError:
             parsed = {}
     usage = parsed.get("usage") if isinstance(parsed.get("usage"), dict) else {}
-    input_tokens = int(usage.get("input_tokens", 0) or 0)
-    cache_read = int(usage.get("cache_read_input_tokens", 0) or 0)
-    output_tokens = int(usage.get("output_tokens", 0) or 0)
+    input_tokens = int(usage.get("input_tokens") or 0)
+    cache_read = int(
+        usage.get("cache_read_tokens")
+        if "cache_read_tokens" in usage
+        else (usage.get("cache_read_input_tokens") or 0)
+    )
+    output_tokens = int(usage.get("output_tokens") or 0)
+    status = parsed.get("status")
 
-    expected_fact = str(fixture.task["expected"].get("expected_fact", ""))
-    response_text = str(parsed.get("result") or proc.stdout or "")
-    passed = proc.returncode == 0 and (not expected_fact or expected_fact in response_text or fixture.task["bucket"] == "distractor")
+    if proc.returncode == 0 and status == "SUCCESS" and input_tokens <= 0:
+        raise RuntimeError(
+            f"live agy turn for {fixture.task['id']}/{env.arm_id} returned SUCCESS with input_tokens={input_tokens}"
+        )
+
+    if proc.returncode != 0 or (status is not None and status != "SUCCESS"):
+        passed = False
+        grade_note = f"cli_error: status={status!r} stderr={proc.stderr.strip()[:160]!r}"
+    else:
+        passed, grade_note = grade_live_workspace(fixture.task, env.workspace)
+
+    if env.arm_id == "arm2":
+        live_recall_count, live_staleness = _read_arm2_hook_telemetry(env.telemetry_path)
+        reported_recall_count = live_recall_count
+        reported_staleness = live_staleness or staleness
+    else:
+        reported_recall_count = 0
+        reported_staleness = {}
 
     return ArmTaskOutcome(
         task_id=fixture.task["id"],
@@ -734,10 +1026,10 @@ def _run_live_arm(
         cache_read_input_tokens=cache_read,
         output_tokens=output_tokens,
         wall_ms=round(wall_ms, 3),
-        recall_count=len(hits) if env.arm_id == "arm2" else 0,
-        staleness_by_memory=staleness if env.arm_id == "arm2" else {},
+        recall_count=reported_recall_count,
+        staleness_by_memory=reported_staleness,
         compare_at_head_outcome=compare_outcome if env.arm_id == "arm2" else None,
-        notes=f"returncode={proc.returncode}",
+        notes=f"returncode={proc.returncode} {grade_note}",
     )
 
 
@@ -820,15 +1112,27 @@ def run_evaluation(
     *,
     config_path: Path = DEFAULT_CONFIG_PATH,
     tasks_path: Path | None = None,
+    task_ids: tuple[str, ...] | None = None,
     dry_run: bool = True,
     work_dir: Path | None = None,
     corpus_size_override: int | None = None,
+    concurrency: int = 1,
 ) -> dict[str, Any]:
-    """Run the full 3-arm A1-v2 evaluation (offline dry-run or explicit live mode)."""
+    """Run the 3-arm A1-v2 evaluation (offline dry-run or explicit live mode)."""
     config = load_config(config_path)
     resolved_tasks_path = tasks_path or (REPO_ROOT / config["suite"]["tasks_file"])
-    tasks = load_tasks(resolved_tasks_path)
-    validate_task_suite(tasks, config)
+    all_tasks = load_tasks(resolved_tasks_path)
+    validate_task_suite(all_tasks, config)
+
+    if task_ids:
+        requested = set(task_ids)
+        tasks = [task for task in all_tasks if task["id"] in requested]
+        found = {task["id"] for task in tasks}
+        missing = sorted(requested - found)
+        if missing:
+            raise ValueError(f"unknown task id(s): {', '.join(missing)}")
+    else:
+        tasks = all_tasks
 
     managed_tmp: tempfile.TemporaryDirectory[str] | None = None
     if work_dir is None:
@@ -842,6 +1146,7 @@ def run_evaluation(
         outcomes: list[ArmTaskOutcome] = []
         fixture_summaries: list[dict[str, Any]] = []
         recall_backends: set[str] = set()
+        prepared: list[tuple[TaskFixture, dict[str, ArmEnvironment], list[SearchHit], dict[str, str], str | None]] = []
 
         for task in tasks:
             fixture = prepare_task_fixture(task, root_dir, config)
@@ -850,6 +1155,7 @@ def run_evaluation(
                 fixture, arm_envs["arm2"], config
             )
             recall_backends.add(backend_name)
+            prepared.append((fixture, arm_envs, hits, staleness, compare_outcome))
 
             primary = fixture.seeded_memories[0]
             fixture_summaries.append(
@@ -871,20 +1177,44 @@ def run_evaluation(
                 }
             )
 
-            if dry_run:
+        if dry_run:
+            for fixture, _, hits, staleness, compare_outcome in prepared:
                 outcomes.extend(_simulate_dry_run_outcomes(fixture, hits, staleness, compare_outcome))
-            else:
-                for arm_id in ARM_IDS:
-                    outcomes.append(
-                        _run_live_arm(
-                            fixture,
-                            arm_envs[arm_id],
-                            config,
-                            hits=hits,
-                            staleness=staleness,
-                            compare_outcome=compare_outcome,
+        else:
+            jobs = [
+                (fixture, arm_envs[arm_id], hits, staleness, compare_outcome)
+                for fixture, arm_envs, hits, staleness, compare_outcome in prepared
+                for arm_id in ARM_IDS
+            ]
+            executable = str(config["cli"].get("executable", "agy"))
+            with _isolate_global_nexus_plugin(executable):
+                if concurrency <= 1:
+                    for fixture, env, hits, staleness, compare_outcome in jobs:
+                        outcomes.append(
+                            _run_live_arm(
+                                fixture,
+                                env,
+                                config,
+                                hits=hits,
+                                staleness=staleness,
+                                compare_outcome=compare_outcome,
+                            )
                         )
-                    )
+                else:
+                    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                        futures = [
+                            pool.submit(
+                                _run_live_arm,
+                                fixture,
+                                env,
+                                config,
+                                hits=hits,
+                                staleness=staleness,
+                                compare_outcome=compare_outcome,
+                            )
+                            for fixture, env, hits, staleness, compare_outcome in jobs
+                        ]
+                        outcomes.extend(fut.result() for fut in futures)
 
         latency = measure_recall_latency(root_dir, config, corpus_size_override=corpus_size_override)
         gate_summary = evaluate_gates(outcomes, latency, config["gates"])
@@ -912,6 +1242,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the A1-v2 Antigravity 3-arm gate harness.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Path to a1-v2 config JSON.")
     parser.add_argument("--tasks", type=Path, default=None, help="Override path to 15-task JSON suite.")
+    parser.add_argument(
+        "--task-ids",
+        type=str,
+        default=None,
+        help="Optional comma-separated subset of task IDs (e.g. rf-01,rs-01,dr-01).",
+    )
+    parser.add_argument("--concurrency", type=int, default=1, help="Parallel live agy workers (default: 1).")
     parser.add_argument("--output", type=Path, default=None, help="Optional path to write verdict JSON.")
     parser.add_argument("--work-dir", type=Path, default=None, help="Optional persistent temp directory.")
     mode_group = parser.add_mutually_exclusive_group()
@@ -923,7 +1260,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode_group.add_argument(
         "--live",
         action="store_true",
-        help="Invoke live Antigravity CLI (agy -p=...) across all 3 arms and 15 tasks.",
+        help="Invoke live Antigravity CLI (agy -p=...) across all 3 arms and selected tasks.",
     )
     return parser.parse_args(argv)
 
@@ -931,11 +1268,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     dry_run = not args.live
+    task_ids = tuple(item.strip() for item in args.task_ids.split(",") if item.strip()) if args.task_ids else None
     report = run_evaluation(
         config_path=args.config,
         tasks_path=args.tasks,
+        task_ids=task_ids,
         dry_run=dry_run,
         work_dir=args.work_dir,
+        concurrency=max(1, int(args.concurrency)),
     )
     rendered = json.dumps(report, indent=2)
     if args.output is not None:
