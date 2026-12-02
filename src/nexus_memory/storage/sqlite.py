@@ -37,7 +37,9 @@ from nexus_memory.domain.models import (
     HistoryPage,
     RevisionHit,
     MemoryInput,
+    MemoryPatch,
     MemoryView,
+    PATCH_DIGEST_VERSION,
     RepositoryBinding,
     RevisionEntry,
     Scope,
@@ -46,9 +48,12 @@ from nexus_memory.domain.models import (
     SearchQuery,
     SpaceSummary,
     StoreStatus,
+    UNSET,
     VerifiedReference,
     WriteReceipt,
     spaces_of,
+    with_space,
+    without_space,
 )
 
 from .repository import write_observation
@@ -996,28 +1001,107 @@ class SQLiteRepository:
             raise MemoryNotFound("memory not found")
         return row
 
-    def revise(self, scope: Scope, memory_id: str, expected_revision_id: str, item: MemoryInput, key: str, digest: str,
-               references: tuple[VerifiedReference, ...] = (), digest_version: int = DIGEST_VERSION) -> WriteReceipt:
+    def _commit_revision(
+        self,
+        db: sqlite3.Connection,
+        scope: Scope,
+        memory_id: str,
+        head: str,
+        item: MemoryInput,
+        key: str,
+        digest: str,
+        references: tuple[VerifiedReference, ...],
+        digest_version: int,
+    ) -> WriteReceipt:
         body = item.content.encode("utf-8")
         body_digest = hashlib.sha256(body).digest()
+        revision_id = str(uuid.uuid4())
+        blob_id = self._blob(db, scope, body, body_digest)
+        created_at = datetime.now(UTC).isoformat()
+        db.execute(
+            "INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (scope.namespace, scope.actor, memory_id, revision_id, head, blob_id,
+             item.kind, json.dumps(item.tags), item.source_uri, item.snapshot, created_at),
+        )
+        db.execute(
+            "UPDATE memories SET current_revision_id=? WHERE namespace=? AND actor=? AND memory_id=?",
+            (revision_id, scope.namespace, scope.actor, memory_id),
+        )
+        self._store_references(db, scope, memory_id, revision_id, references)
+        receipt = self._event_and_receipt(db, scope, key, digest, memory_id, revision_id, "revise", digest_version)
+        self._index_remove(db, scope, memory_id)
+        self._index_add(db, scope, memory_id, revision_id, blob_id, item, created_at, receipt.durable_seq, True)
+        self._history_add(db, scope, memory_id, head)   # the outgoing head
+        self._bump_generation(db)
+        return receipt
+
+    def revise(self, scope: Scope, memory_id: str, expected_revision_id: str, item: MemoryInput, key: str, digest: str,
+               references: tuple[VerifiedReference, ...] = (), digest_version: int = DIGEST_VERSION) -> WriteReceipt:
         with self._transaction() as db:
             if retry := self._retry(db, scope, key, digest):
                 return retry
             head, _ = self._head(db, scope, memory_id)
             if head != expected_revision_id:
                 raise RevisionConflict("current revision does not match expected revision")
-            revision_id = str(uuid.uuid4())
-            blob_id = self._blob(db, scope, body, body_digest)
-            created_at = datetime.now(UTC).isoformat()
-            db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?,?,?,?)", (scope.namespace, scope.actor, memory_id, revision_id, head, blob_id, item.kind, json.dumps(item.tags), item.source_uri, item.snapshot, created_at))
-            db.execute("UPDATE memories SET current_revision_id=? WHERE namespace=? AND actor=? AND memory_id=?", (revision_id, scope.namespace, scope.actor, memory_id))
-            self._store_references(db, scope, memory_id, revision_id, references)
-            receipt = self._event_and_receipt(db, scope, key, digest, memory_id, revision_id, "revise", digest_version)
-            self._index_remove(db, scope, memory_id)
-            self._index_add(db, scope, memory_id, revision_id, blob_id, item, created_at, receipt.durable_seq, True)
-            self._history_add(db, scope, memory_id, head)   # the outgoing head
-            self._bump_generation(db)
-            return receipt
+            return self._commit_revision(db, scope, memory_id, head, item, key, digest, references, digest_version)
+
+    def revise_patch(
+        self,
+        scope: Scope,
+        memory_id: str,
+        expected_revision_id: str,
+        patch: MemoryPatch,
+        key: str,
+        digest: str,
+        references: tuple[VerifiedReference, ...] = (),
+        digest_version: int = PATCH_DIGEST_VERSION,
+    ) -> WriteReceipt:
+        with self._transaction() as db:
+            if retry := self._retry(db, scope, key, digest):
+                return retry
+            head, _ = self._head(db, scope, memory_id)
+            if head != expected_revision_id:
+                raise RevisionConflict("current revision does not match expected revision")
+            row = db.execute(
+                "SELECT b.body,r.kind,r.tags_json,r.source_uri,r.snapshot"
+                " FROM revisions r JOIN blobs b ON b.id=r.blob_id"
+                " WHERE r.namespace=? AND r.actor=? AND r.memory_id=? AND r.revision_id=?",
+                (scope.namespace, scope.actor, memory_id, head),
+            ).fetchone()
+            if row is None:
+                raise StorageIntegrityError("storage integrity check failed")
+            try:
+                current_content = bytes(row[0]).decode("utf-8")
+                current_kind = row[1]
+                current_tags = tuple(json.loads(row[2]))
+                current_source_uri = row[3]
+                current_snapshot = row[4]
+            except (UnicodeError, ValueError) as error:
+                raise StorageIntegrityError("storage operation failed") from error
+
+            base_tags = current_tags if patch.tags is UNSET else patch.tags
+            if patch.space is UNSET:
+                merged_tags = base_tags
+            elif patch.space is None:
+                merged_tags = without_space(base_tags)
+            else:
+                merged_tags = with_space(base_tags, patch.space)
+
+            item = MemoryInput(
+                content=current_content if patch.content is UNSET else patch.content,  # type: ignore[arg-type]
+                kind=current_kind if patch.kind is UNSET else patch.kind,  # type: ignore[arg-type]
+                tags=merged_tags,  # type: ignore[arg-type]
+                source_uri=current_source_uri if patch.source_uri is UNSET else patch.source_uri,  # type: ignore[arg-type]
+                snapshot=current_snapshot if patch.snapshot is UNSET else patch.snapshot,  # type: ignore[arg-type]
+            )
+            effective_references = (
+                self._references(db, scope, memory_id, (head,)).get(head, ())
+                if patch.references is UNSET
+                else references
+            )
+            return self._commit_revision(
+                db, scope, memory_id, head, item, key, digest, effective_references, digest_version
+            )
 
     def forget(self, scope: Scope, memory_id: str, expected_revision_id: str, key: str, digest: str) -> WriteReceipt:
         with self._transaction() as db:

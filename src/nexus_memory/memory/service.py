@@ -20,13 +20,16 @@ from nexus_memory.domain.models import (
     DIGEST_VERSION,
     HEX,
     OBJECT_FORMATS,
+    PATCH_DIGEST_VERSION,
     REFERENCE_DIGEST_VERSION,
     REPOSITORY_BOUND,
     SUPPORTED_MODES,
+    UNSET,
     HeadComparison,
     HistoryPage,
     RevisionHit,
     MemoryInput,
+    MemoryPatch,
     MemoryView,
     ReferenceInput,
     RepositoryBinding,
@@ -34,6 +37,7 @@ from nexus_memory.domain.models import (
     SearchPage,
     SearchQuery,
     SpaceSummary,
+    StalenessStatus,
     StoreStatus,
     TreeEntry,
     VerifiedReference,
@@ -47,6 +51,7 @@ from .verifier import RepositoryVerifier
 class MemoryService:
     DIGEST_VERSION = DIGEST_VERSION
     REFERENCE_DIGEST_VERSION = REFERENCE_DIGEST_VERSION
+    PATCH_DIGEST_VERSION = PATCH_DIGEST_VERSION
 
     def __init__(self, repository: MemoryRepository, scope: Scope, binding: RepositoryBinding | None = None,
                  verifier: RepositoryVerifier | None = None) -> None:
@@ -105,6 +110,36 @@ class MemoryService:
                 "source_uri": item.source_uri, "snapshot": item.snapshot,
                 "references": [{"commit": reference.commit, "path": reference.path} for reference in item.references],
             },
+        }
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _digest_v3_patch(memory_id: str, expected_revision_id: str, patch: MemoryPatch) -> str:
+        """Version 3: patch-style revise intent, distinguishing omitted fields from explicit clears."""
+        supplied: dict[str, object] = {}
+        if patch.content is not UNSET:
+            supplied["content"] = patch.content
+        if patch.kind is not UNSET:
+            supplied["kind"] = patch.kind
+        if patch.tags is not UNSET:
+            supplied["tags"] = patch.tags
+        if patch.source_uri is not UNSET:
+            supplied["source_uri"] = patch.source_uri
+        if patch.snapshot is not UNSET:
+            supplied["snapshot"] = patch.snapshot
+        if patch.references is not UNSET:
+            supplied["references"] = [
+                {"commit": reference.commit, "path": reference.path} for reference in patch.references  # type: ignore[union-attr]
+            ]
+        if patch.space is not UNSET:
+            supplied["space"] = patch.space
+        value = {
+            "version": PATCH_DIGEST_VERSION,
+            "operation": "revise",
+            "target": memory_id,
+            "expected_revision": expected_revision_id,
+            "patch": supplied,
         }
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         return hashlib.sha256(encoded).hexdigest()
@@ -219,17 +254,74 @@ class MemoryService:
             return replay
         return self.repository.revise(self.scope, memory_id, expected_revision_id, input, key, digest, verified, version)
 
+    def revise_patch(
+        self,
+        memory_id: str,
+        expected_revision_id: str,
+        patch: MemoryPatch,
+        idempotency_key: str,
+    ) -> WriteReceipt:
+        """Revise only the fields supplied in ``patch``, preserving G1 replay and G2 lock isolation."""
+        if not isinstance(patch, MemoryPatch):
+            raise InvalidInput("patch must be a MemoryPatch")
+        key = self._key(idempotency_key)
+        memory_id = self._identifier(memory_id, "memory_id")
+        expected_revision_id = self._identifier(expected_revision_id, "expected_revision_id")
+        digest = self._digest_v3_patch(memory_id, expected_revision_id, patch)
+        # Check receipt FIRST so retries after a later revision replay immediately without git or revision conflict.
+        if receipt := self.repository.receipt(self.scope, key, digest):
+            return receipt
+        verified: tuple[VerifiedReference, ...] = ()
+        if patch.references is not UNSET and patch.references:
+            verified = self._verify(patch.references)  # type: ignore[arg-type]
+        return self.repository.revise_patch(
+            self.scope, memory_id, expected_revision_id, patch, key, digest, verified, PATCH_DIGEST_VERSION
+        )
+
     def forget(self, memory_id: str, expected_revision_id: str, idempotency_key: str) -> WriteReceipt:
         key = self._key(idempotency_key)
         memory_id = self._identifier(memory_id, "memory_id")
         expected_revision_id = self._identifier(expected_revision_id, "expected_revision_id")
         return self.repository.forget(self.scope, memory_id, expected_revision_id, key, self._digest("forget", memory_id, expected_revision_id, None))
 
+    def assess_staleness(self, references: tuple[VerifiedReference, ...]) -> StalenessStatus:
+        """Advisory check of recorded references against bound-repo HEAD; fails open to ``unchecked``."""
+        if not references or self.binding is None or self.verifier is None:
+            return "unchecked"
+        bound_refs = tuple(ref for ref in references if ref.repository_id == self.binding.repository_id)
+        if not bound_refs:
+            return "unchecked"
+        check_paths_at_head = getattr(self.verifier, "check_paths_at_head", None)
+        if check_paths_at_head is None:
+            return "unchecked"
+        try:
+            checked = check_paths_at_head([ref.path for ref in bound_refs])
+        except (NexusError, OSError):
+            return "unchecked"
+        if checked is None:
+            return "unchecked"
+        _, entries_by_path = checked
+        for ref in bound_refs:
+            if entries_by_path.get(ref.path) is None:
+                return "missing"
+        for ref in bound_refs:
+            entry = entries_by_path[ref.path]
+            assert entry is not None
+            if (
+                entry.path != ref.path
+                or entry.entry_type != ref.entry_type
+                or entry.mode not in SUPPORTED_MODES
+                or entry.object_oid != ref.object_oid
+            ):
+                return "stale"
+        return "current"
+
     def get(self, memory_id: str, revision_id: str | None = None) -> MemoryView:
         memory_id = self._identifier(memory_id, "memory_id")
         if revision_id is not None:
             revision_id = self._identifier(revision_id, "revision_id")
-        return self.repository.get(self.scope, memory_id, revision_id)
+        view = self.repository.get(self.scope, memory_id, revision_id)
+        return replace(view, staleness=self.assess_staleness(view.references))
 
     def compare_at_head(self, memory_id: str, revision_id: str, reference_ordinal: int) -> HeadComparison:
         revision = self.get(memory_id, self._identifier(revision_id, "revision_id"))
