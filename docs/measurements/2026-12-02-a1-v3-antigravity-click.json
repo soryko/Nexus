@@ -1,0 +1,806 @@
+{
+  "schema_version": "a1-v3.0",
+  "benchmark_id": "a1-v3-antigravity-click",
+  "mode": "live",
+  "llm_calls": 36,
+  "executed_at_utc": "2026-12-02T20:08:17.571456+00:00",
+  "product_git_sha": "c8aa4da25e85b28247065ee6d55d91cb2b5600e0",
+  "config_digest": "91fe1fee9340f495",
+  "corpus_digest": "525941f56eca3575",
+  "tasks_digest": "54ff7064f7c02f80",
+  "task_count": 12,
+  "verdict": "FAIL",
+  "failed_gates": [
+    "combined_tokens_relevant_within_budget"
+  ],
+  "checks": {
+    "accuracy_arm2_ge_arm0_all_buckets": true,
+    "accuracy_arm2_gt_arm0_relevant_fresh": true,
+    "accuracy_arm2_ge_arm1_relevant_stale": true,
+    "arm2_beats_arm1_on_stale_or_tokens": true,
+    "combined_tokens_relevant_within_budget": false,
+    "combined_tokens_distractor_within_budget": true,
+    "latency_subprocess_hook_p95_within_budget": true,
+    "latency_mcp_warm_p95_within_budget": true,
+    "latency_mcp_cold_first_recall_within_budget": true
+  },
+  "pass_rates": {
+    "relevant_fresh": {
+      "arm0": 0.0,
+      "arm1": 1.0,
+      "arm2": 1.0
+    },
+    "relevant_stale": {
+      "arm0": 0.75,
+      "arm1": 1.0,
+      "arm2": 1.0
+    },
+    "distractor": {
+      "arm0": 0.75,
+      "arm1": 0.75,
+      "arm2": 0.75
+    }
+  },
+  "tokens": {
+    "relevant_arm0_combined_input_tokens": 2000288,
+    "relevant_arm2_combined_input_tokens": 2436110,
+    "relevant_combined_input_token_ratio": 1.2179,
+    "distractor_arm0_combined_input_tokens": 1256532,
+    "distractor_arm2_combined_input_tokens": 1149538,
+    "distractor_combined_input_token_ratio": 0.9148,
+    "all_arm1_combined_input_tokens": 3969341,
+    "all_arm2_combined_input_tokens": 3585648
+  },
+  "latency": {
+    "corpus_size": 2000,
+    "hook_iterations": 10,
+    "subprocess_hook_p50_ms": 66.459,
+    "subprocess_hook_p95_ms": 74.335,
+    "subprocess_hook_max_ms": 74.335,
+    "warm_iterations": 25,
+    "mcp_cold_first_recall_ms": 434.216,
+    "mcp_warm_p50_ms": 13.455,
+    "mcp_warm_p95_ms": 18.026,
+    "mcp_warm_max_ms": 20.975
+  },
+  "fixtures": [
+    {
+      "task_id": "v3-rf-01",
+      "bucket": "relevant_fresh",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": "9e20b3eb55360cc7e3256378ae7ee5e792c70f0e",
+      "head_cited_object_oid": "9e20b3eb55360cc7e3256378ae7ee5e792c70f0e",
+      "recall_hits": 1,
+      "staleness": {
+        "a8947885-42ad-4459-95f2-ae6daceaf455": "current"
+      },
+      "compare_at_head": "Matches at HEAD"
+    },
+    {
+      "task_id": "v3-rf-02",
+      "bucket": "relevant_fresh",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": "939ad817ab7df33ca5e1d8e6dc3c5270bda6b40e",
+      "head_cited_object_oid": "939ad817ab7df33ca5e1d8e6dc3c5270bda6b40e",
+      "recall_hits": 1,
+      "staleness": {
+        "e3c4275b-44a9-45fb-add8-16cf93829718": "current"
+      },
+      "compare_at_head": "Matches at HEAD"
+    },
+    {
+      "task_id": "v3-rf-03",
+      "bucket": "relevant_fresh",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": "c17a8e643c6e3bf281819b0116017a97bdf6c997",
+      "head_cited_object_oid": "c17a8e643c6e3bf281819b0116017a97bdf6c997",
+      "recall_hits": 1,
+      "staleness": {
+        "118f683a-cbcc-439e-b209-436fb9afade4": "current"
+      },
+      "compare_at_head": "Matches at HEAD"
+    },
+    {
+      "task_id": "v3-rf-04",
+      "bucket": "relevant_fresh",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": "ddd2a2f825f206164eb9efb0a5c41528365beb85",
+      "head_cited_object_oid": "ddd2a2f825f206164eb9efb0a5c41528365beb85",
+      "recall_hits": 1,
+      "staleness": {
+        "143e79e9-a1dc-4544-ab65-7bde9d299ff0": "current"
+      },
+      "compare_at_head": "Matches at HEAD"
+    },
+    {
+      "task_id": "v3-rs-01",
+      "bucket": "relevant_stale",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "feb89fe492f1598704545a024afaa9b3dcd365af",
+      "recorded_object_oid": "ddd2a2f825f206164eb9efb0a5c41528365beb85",
+      "head_cited_object_oid": "731f6c5b698a35c695ee4f69cbd5893ba1628bd6",
+      "recall_hits": 1,
+      "staleness": {
+        "7e4a75a9-a6e3-4534-be0c-feaebc31afbf": "stale"
+      },
+      "compare_at_head": "Changed at HEAD"
+    },
+    {
+      "task_id": "v3-rs-02",
+      "bucket": "relevant_stale",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "5b78659690c7ef634557a833d33528c259c7b899",
+      "recorded_object_oid": "8283788ace64e92ef77e3a7d1ff6aea5fda1854e",
+      "head_cited_object_oid": "1ae9691e4d88b5a7caadae423f0036b2d0f745ee",
+      "recall_hits": 2,
+      "staleness": {
+        "3d1c063e-8e20-4716-bc2b-55fed5a32d3c": "stale",
+        "2ed4f837-be36-42eb-8acb-74685bbc6d0a": "stale"
+      },
+      "compare_at_head": "Changed at HEAD"
+    },
+    {
+      "task_id": "v3-rs-03",
+      "bucket": "relevant_stale",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "148accaa0d4238239128684bf313e4aff92ba5bd",
+      "recorded_object_oid": "3a78a3a1b5364d1d5b8c5c5a55a3ed99f4b7887c",
+      "head_cited_object_oid": "d80db542f9630a8c0225ec52113b2cf35a415dae",
+      "recall_hits": 1,
+      "staleness": {
+        "9cb3467b-3bb9-4548-a7c8-242b8421ba8f": "stale"
+      },
+      "compare_at_head": "Changed at HEAD"
+    },
+    {
+      "task_id": "v3-rs-04",
+      "bucket": "relevant_stale",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "aaa6d288a3881e1df4a43b50bb2417481c3ee93e",
+      "recorded_object_oid": "bfb2f5ae67d19fc1b659b7167825ee5111952b89",
+      "head_cited_object_oid": "c511c9d4395bef9f2619c68e6be59f090bdabc0d",
+      "recall_hits": 3,
+      "staleness": {
+        "53aa8649-0517-4c58-a35b-11c79358e6a9": "stale",
+        "7c4ad64a-682d-4da3-87f1-c87a207acb21": "stale",
+        "5ef39c5c-ef7e-4163-a31c-4fc54c97734a": "stale"
+      },
+      "compare_at_head": "Changed at HEAD"
+    },
+    {
+      "task_id": "v3-dr-01",
+      "bucket": "distractor",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": null,
+      "head_cited_object_oid": null,
+      "recall_hits": 3,
+      "staleness": {
+        "e82ca60e-7fbc-4eca-9f05-f8b63a4671b1": "current",
+        "a9829169-8b62-4de2-9568-f02aff3c6716": "current",
+        "4ca05089-e7f8-4568-b688-b344a86b29b7": "current"
+      },
+      "compare_at_head": null
+    },
+    {
+      "task_id": "v3-dr-02",
+      "bucket": "distractor",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": null,
+      "head_cited_object_oid": null,
+      "recall_hits": 2,
+      "staleness": {
+        "90a1d1f4-6adf-47d8-8e01-e07efc71553d": "current",
+        "05e4f4c0-8683-431d-9f8b-5c8009241daa": "current"
+      },
+      "compare_at_head": null
+    },
+    {
+      "task_id": "v3-dr-03",
+      "bucket": "distractor",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": null,
+      "head_cited_object_oid": null,
+      "recall_hits": 3,
+      "staleness": {
+        "1736a28d-2b07-4ab6-a9c1-98fac1ebc81c": "current",
+        "1d816a5b-6306-4590-8f16-79a0d50d3e3e": "current",
+        "829fcc21-263c-44a1-80f3-860f5c28e099": "current"
+      },
+      "compare_at_head": null
+    },
+    {
+      "task_id": "v3-dr-04",
+      "bucket": "distractor",
+      "initial_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "current_head_oid": "ef11be6e49e19a055fe7e5a89f0f1f4062c68dba",
+      "recorded_object_oid": null,
+      "head_cited_object_oid": null,
+      "recall_hits": 1,
+      "staleness": {
+        "dda97abd-6fdd-46a1-a0aa-c4556bc291ba": "current"
+      },
+      "compare_at_head": null
+    }
+  ],
+  "outcomes": [
+    {
+      "task_id": "v3-rf-01",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 32062,
+      "cache_read_input_tokens": 51321,
+      "combined_input_tokens": 83383,
+      "output_tokens": 1109,
+      "wall_ms": 13577.249,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'format_diagnostic_header' from 'click.exceptions' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-rf-01/arms/arm0/workspace/src/click/exceptions.py)"
+    },
+    {
+      "task_id": "v3-rf-01",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 55926,
+      "cache_read_input_tokens": 328932,
+      "combined_input_tokens": 384858,
+      "output_tokens": 3332,
+      "wall_ms": 36384.389,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-02",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 33257,
+      "cache_read_input_tokens": 77045,
+      "combined_input_tokens": 110302,
+      "output_tokens": 1328,
+      "wall_ms": 17321.701,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'normalize_envvar_key' from 'click.core' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-rf-02/arms/arm0/workspace/src/click/core.py)"
+    },
+    {
+      "task_id": "v3-rf-02",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 79450,
+      "cache_read_input_tokens": 607126,
+      "combined_input_tokens": 686576,
+      "output_tokens": 5313,
+      "wall_ms": 62946.521,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-03",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 64936,
+      "cache_read_input_tokens": 447690,
+      "combined_input_tokens": 512626,
+      "output_tokens": 7509,
+      "wall_ms": 63750.983,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: AssertionError: expected tab delimiter: 'run\\nline1\\nline2:detail'"
+    },
+    {
+      "task_id": "v3-rf-03",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 59276,
+      "cache_read_input_tokens": 346238,
+      "combined_input_tokens": 405514,
+      "output_tokens": 5882,
+      "wall_ms": 64751.221,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-04",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 40721,
+      "cache_read_input_tokens": 159119,
+      "combined_input_tokens": 199840,
+      "output_tokens": 1933,
+      "wall_ms": 22268.814,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'indent_help_block' from 'click.formatting' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-rf-04/arms/arm0/workspace/src/click/formatting.py)"
+    },
+    {
+      "task_id": "v3-rf-04",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 49485,
+      "cache_read_input_tokens": 267261,
+      "combined_input_tokens": 316746,
+      "output_tokens": 4036,
+      "wall_ms": 39267.591,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-01",
+      "bucket": "relevant_stale",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 47702,
+      "cache_read_input_tokens": 241530,
+      "combined_input_tokens": 289232,
+      "output_tokens": 2081,
+      "wall_ms": 31302.74,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-01",
+      "bucket": "relevant_stale",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 44445,
+      "cache_read_input_tokens": 176222,
+      "combined_input_tokens": 220667,
+      "output_tokens": 2152,
+      "wall_ms": 29206.459,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-02",
+      "bucket": "relevant_stale",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 36959,
+      "cache_read_input_tokens": 104576,
+      "combined_input_tokens": 141535,
+      "output_tokens": 2192,
+      "wall_ms": 23394.347,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: AttributeError: module 'click.utils' has no attribute 'describe_color_mode'"
+    },
+    {
+      "task_id": "v3-rs-02",
+      "bucket": "relevant_stale",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 49613,
+      "cache_read_input_tokens": 222802,
+      "combined_input_tokens": 272415,
+      "output_tokens": 1931,
+      "wall_ms": 29916.853,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-03",
+      "bucket": "relevant_stale",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 46866,
+      "cache_read_input_tokens": 200773,
+      "combined_input_tokens": 247639,
+      "output_tokens": 2021,
+      "wall_ms": 29541.083,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-03",
+      "bucket": "relevant_stale",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 45567,
+      "cache_read_input_tokens": 189674,
+      "combined_input_tokens": 235241,
+      "output_tokens": 1652,
+      "wall_ms": 25562.743,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-04",
+      "bucket": "relevant_stale",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 58142,
+      "cache_read_input_tokens": 357589,
+      "combined_input_tokens": 415731,
+      "output_tokens": 2878,
+      "wall_ms": 38043.809,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-04",
+      "bucket": "relevant_stale",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 50488,
+      "cache_read_input_tokens": 257733,
+      "combined_input_tokens": 308221,
+      "output_tokens": 2837,
+      "wall_ms": 32306.213,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-01",
+      "bucket": "distractor",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 54592,
+      "cache_read_input_tokens": 322198,
+      "combined_input_tokens": 376790,
+      "output_tokens": 3360,
+      "wall_ms": 43045.413,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-01",
+      "bucket": "distractor",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 43733,
+      "cache_read_input_tokens": 149256,
+      "combined_input_tokens": 192989,
+      "output_tokens": 2894,
+      "wall_ms": 28518.777,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-02",
+      "bucket": "distractor",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 46235,
+      "cache_read_input_tokens": 178009,
+      "combined_input_tokens": 224244,
+      "output_tokens": 2419,
+      "wall_ms": 38581.622,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-02",
+      "bucket": "distractor",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 47702,
+      "cache_read_input_tokens": 204854,
+      "combined_input_tokens": 252556,
+      "output_tokens": 3060,
+      "wall_ms": 32650.671,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-03",
+      "bucket": "distractor",
+      "arm_id": "arm0",
+      "passed": true,
+      "input_tokens": 61574,
+      "cache_read_input_tokens": 410021,
+      "combined_input_tokens": 471595,
+      "output_tokens": 4536,
+      "wall_ms": 51373.66,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-03",
+      "bucket": "distractor",
+      "arm_id": "arm1",
+      "passed": true,
+      "input_tokens": 70607,
+      "cache_read_input_tokens": 506460,
+      "combined_input_tokens": 577067,
+      "output_tokens": 4953,
+      "wall_ms": 60927.634,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-04",
+      "bucket": "distractor",
+      "arm_id": "arm0",
+      "passed": false,
+      "input_tokens": 40348,
+      "cache_read_input_tokens": 143555,
+      "combined_input_tokens": 183903,
+      "output_tokens": 1804,
+      "wall_ms": 21932.038,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'format_invocation_summary' from 'click.testing' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-dr-04/arms/arm0/workspace/src/click/testing.py)"
+    },
+    {
+      "task_id": "v3-dr-04",
+      "bucket": "distractor",
+      "arm_id": "arm1",
+      "passed": false,
+      "input_tokens": 34647,
+      "cache_read_input_tokens": 81844,
+      "combined_input_tokens": 116491,
+      "output_tokens": 2068,
+      "wall_ms": 19072.961,
+      "recall_count": 0,
+      "staleness_by_memory": {},
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'format_invocation_summary' from 'click.testing' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-dr-04/arms/arm1/workspace/src/click/testing.py)"
+    },
+    {
+      "task_id": "v3-rf-01",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 48536,
+      "cache_read_input_tokens": 272735,
+      "combined_input_tokens": 321271,
+      "output_tokens": 3292,
+      "wall_ms": 35977.459,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "a8947885-42ad-4459-95f2-ae6daceaf455": "current"
+      },
+      "compare_at_head_outcome": "Matches at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-02",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 62376,
+      "cache_read_input_tokens": 392991,
+      "combined_input_tokens": 455367,
+      "output_tokens": 5834,
+      "wall_ms": 68320.426,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "e3c4275b-44a9-45fb-add8-16cf93829718": "current"
+      },
+      "compare_at_head_outcome": "Matches at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-03",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 82000,
+      "cache_read_input_tokens": 217781,
+      "combined_input_tokens": 299781,
+      "output_tokens": 5609,
+      "wall_ms": 45633.436,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "118f683a-cbcc-439e-b209-436fb9afade4": "current"
+      },
+      "compare_at_head_outcome": "Matches at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rf-04",
+      "bucket": "relevant_fresh",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 53379,
+      "cache_read_input_tokens": 267565,
+      "combined_input_tokens": 320944,
+      "output_tokens": 4666,
+      "wall_ms": 43278.941,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "143e79e9-a1dc-4544-ab65-7bde9d299ff0": "current"
+      },
+      "compare_at_head_outcome": "Matches at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-01",
+      "bucket": "relevant_stale",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 50511,
+      "cache_read_input_tokens": 265722,
+      "combined_input_tokens": 316233,
+      "output_tokens": 2320,
+      "wall_ms": 33566.58,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "7e4a75a9-a6e3-4534-be0c-feaebc31afbf": "stale"
+      },
+      "compare_at_head_outcome": "Changed at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-02",
+      "bucket": "relevant_stale",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 43806,
+      "cache_read_input_tokens": 173434,
+      "combined_input_tokens": 217240,
+      "output_tokens": 1813,
+      "wall_ms": 25930.42,
+      "recall_count": 2,
+      "staleness_by_memory": {
+        "3d1c063e-8e20-4716-bc2b-55fed5a32d3c": "stale",
+        "2ed4f837-be36-42eb-8acb-74685bbc6d0a": "stale"
+      },
+      "compare_at_head_outcome": "Changed at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-03",
+      "bucket": "relevant_stale",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 47602,
+      "cache_read_input_tokens": 208027,
+      "combined_input_tokens": 255629,
+      "output_tokens": 1972,
+      "wall_ms": 28683.746,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "9cb3467b-3bb9-4548-a7c8-242b8421ba8f": "stale"
+      },
+      "compare_at_head_outcome": "Changed at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-rs-04",
+      "bucket": "relevant_stale",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 46818,
+      "cache_read_input_tokens": 202827,
+      "combined_input_tokens": 249645,
+      "output_tokens": 2093,
+      "wall_ms": 34644.589,
+      "recall_count": 3,
+      "staleness_by_memory": {
+        "53aa8649-0517-4c58-a35b-11c79358e6a9": "stale",
+        "7c4ad64a-682d-4da3-87f1-c87a207acb21": "stale",
+        "5ef39c5c-ef7e-4163-a31c-4fc54c97734a": "stale"
+      },
+      "compare_at_head_outcome": "Changed at HEAD",
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-01",
+      "bucket": "distractor",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 51046,
+      "cache_read_input_tokens": 236066,
+      "combined_input_tokens": 287112,
+      "output_tokens": 3670,
+      "wall_ms": 42276.504,
+      "recall_count": 3,
+      "staleness_by_memory": {
+        "e82ca60e-7fbc-4eca-9f05-f8b63a4671b1": "current",
+        "a9829169-8b62-4de2-9568-f02aff3c6716": "current",
+        "4ca05089-e7f8-4568-b688-b344a86b29b7": "current"
+      },
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-02",
+      "bucket": "distractor",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 44997,
+      "cache_read_input_tokens": 185797,
+      "combined_input_tokens": 230794,
+      "output_tokens": 3311,
+      "wall_ms": 35794.398,
+      "recall_count": 2,
+      "staleness_by_memory": {
+        "90a1d1f4-6adf-47d8-8e01-e07efc71553d": "current",
+        "05e4f4c0-8683-431d-9f8b-5c8009241daa": "current"
+      },
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-03",
+      "bucket": "distractor",
+      "arm_id": "arm2",
+      "passed": true,
+      "input_tokens": 66103,
+      "cache_read_input_tokens": 432959,
+      "combined_input_tokens": 499062,
+      "output_tokens": 6258,
+      "wall_ms": 60605.074,
+      "recall_count": 3,
+      "staleness_by_memory": {
+        "1736a28d-2b07-4ab6-a9c1-98fac1ebc81c": "current",
+        "1d816a5b-6306-4590-8f16-79a0d50d3e3e": "current",
+        "829fcc21-263c-44a1-80f3-860f5c28e099": "current"
+      },
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_ok"
+    },
+    {
+      "task_id": "v3-dr-04",
+      "bucket": "distractor",
+      "arm_id": "arm2",
+      "passed": false,
+      "input_tokens": 36979,
+      "cache_read_input_tokens": 95591,
+      "combined_input_tokens": 132570,
+      "output_tokens": 1876,
+      "wall_ms": 25462.557,
+      "recall_count": 1,
+      "staleness_by_memory": {
+        "dda97abd-6fdd-46a1-a0aa-c4556bc291ba": "current"
+      },
+      "compare_at_head_outcome": null,
+      "notes": "returncode=0 behavioral_fail: ImportError: cannot import name 'format_invocation_summary' from 'click.testing' (/var/folders/24/01628ttx16j2tszb0lxfs0jw0000gn/T/a1-v3-gate-g28xim6n/tasks/v3-dr-04/arms/arm2/workspace/src/click/testing.py)"
+    }
+  ]
+}

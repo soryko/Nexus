@@ -363,3 +363,36 @@ def test_warm_recall_latency_at_2000_memories_within_budget(tmp_path: Path) -> N
     p95 = latencies_ms[int(0.95 * len(latencies_ms))]
     median = statistics.median(latencies_ms)
     assert p95 < 29.9, f"Warm 2k recall p95={p95:.2f}ms (median={median:.2f}ms) exceeded 29.9ms budget"
+
+
+def test_extract_terms_splits_signature_punctuation() -> None:
+    selectors, prose = extract_terms(
+        "In click, add format_diagnostic_header(exc: ClickException) -> str for CLI errors."
+    )
+    assert "format_diagnostic_header" in selectors
+    assert "clickexception" in selectors
+    assert all("(" not in s and ")" not in s and ":" not in s for s in selectors)
+    assert "cli" in prose and "errors" in prose
+
+
+def test_feature_addition_prompt_with_new_identifier_recalls_via_strong_prose(tmp_path: Path) -> None:
+    service = _service(tmp_path, "feature.sqlite3")
+    target = service.record(
+        MemoryInput(
+            "Constraint: Environment variable lookup keys normalize parameter names using double underscores.",
+            kind="constraint",
+            tags=("core", "envvar"),
+        ),
+        "target",
+    )
+    for idx in range(10):
+        service.record(
+            MemoryInput(f"Unrelated subsystem_{idx} handles HTTP proxy header timeouts cleanly.", kind="observation"),
+            f"bg-{idx}",
+        )
+
+    hits = recall_candidates(
+        service,
+        "Add a helper function normalize_envvar_key(name: str) -> str implementing strict environment variable parameter lookup.",
+    )
+    assert [h.memory_id for h in hits] == [target.memory_id]

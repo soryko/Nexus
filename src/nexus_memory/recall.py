@@ -27,6 +27,12 @@ if TYPE_CHECKING:
 
 _WORDS = re.compile(r"\w+(?:[./_-]\w+)*", re.UNICODE)
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+_SIG_SPLIT = re.compile(r"[()\[\]{}:,;]+")
+_ALNUM_ENTITY_RE = re.compile(r"^(?:[a-z]+\d+|\d+[a-z]+)$")
+_PATH_EXTENSIONS = frozenset({
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+    ".rs", ".go", ".md", ".json", ".sql", ".yml", ".yaml", ".toml", ".sh",
+})
 _PUNCT_STRIP = "`'\"()[]{}<>.,;:!?“”‘’"
 _IGNORED_ABBREVS = frozenset({"e.g", "i.e"})
 
@@ -54,9 +60,16 @@ _MIN_MAX_IDF = 1.0
 _MIN_SINGLE_IDF = 1.5
 _SINGLE_TERM_DF_RATIO = 0.05
 _SINGLE_TERM_DF_FLOOR = 3
+_STRONG_PROSE_MIN_TERMS = 3
+_STRONG_PROSE_MIN_BM25 = 4.0
+_STRONG_PROSE_MIN_IDF_SUM = 6.0
 _TAIL_PRUNE_RATIO = 0.5
 _MAX_QUERY_TERMS = 48
 _MAX_QUERY_BYTES = 1024
+
+
+def _is_path_selector(selector: str) -> bool:
+    return "/" in selector or "\\" in selector or any(selector.endswith(ext) for ext in _PATH_EXTENSIONS)
 
 
 def extract_terms(prompt: str) -> tuple[list[str], list[str]]:
@@ -91,41 +104,42 @@ def extract_terms(prompt: str) -> tuple[list[str], list[str]]:
             seen_prose.add(key)
             prose_terms.append(key)
 
-    for chunk in prompt.split():
-        cleaned = chunk.strip(_PUNCT_STRIP).rstrip(".")
-        if not cleaned:
-            continue
-        # Handle key=value or flag=value assignments without losing code-shaped sides.
-        sub_chunks = cleaned.split("=") if "=" in cleaned else [cleaned]
-        chunk_handled_as_selector = False
-        if len(sub_chunks) == 1:
-            if (
-                2 <= len(cleaned) <= 64
-                and cleaned.casefold() not in _IGNORED_ABBREVS
-                and is_code_shaped(cleaned)
-            ):
-                _add_selector(cleaned)
-                chunk_handled_as_selector = True
-
-        if not chunk_handled_as_selector:
-            for part in sub_chunks:
-                part_clean = part.strip(_PUNCT_STRIP).rstrip(".")
+    for raw_chunk in prompt.split():
+        for chunk in _SIG_SPLIT.split(raw_chunk):
+            cleaned = chunk.strip(_PUNCT_STRIP).rstrip(".")
+            if not cleaned:
+                continue
+            # Handle key=value or flag=value assignments without losing code-shaped sides.
+            sub_chunks = cleaned.split("=") if "=" in cleaned else [cleaned]
+            chunk_handled_as_selector = False
+            if len(sub_chunks) == 1:
                 if (
-                    2 <= len(part_clean) <= 64
-                    and part_clean.casefold() not in _IGNORED_ABBREVS
-                    and is_code_shaped(part_clean)
+                    2 <= len(cleaned) <= 64
+                    and cleaned.casefold() not in _IGNORED_ABBREVS
+                    and is_code_shaped(cleaned)
                 ):
-                    _add_selector(part_clean)
-                    continue
-                for word in _WORDS.findall(part):
+                    _add_selector(cleaned)
+                    chunk_handled_as_selector = True
+
+            if not chunk_handled_as_selector:
+                for part in sub_chunks:
+                    part_clean = part.strip(_PUNCT_STRIP).rstrip(".")
                     if (
-                        2 <= len(word) <= 64
-                        and word.casefold() not in _IGNORED_ABBREVS
-                        and is_code_shaped(word)
+                        2 <= len(part_clean) <= 64
+                        and part_clean.casefold() not in _IGNORED_ABBREVS
+                        and is_code_shaped(part_clean)
                     ):
-                        _add_selector(word)
-                    else:
-                        _add_prose(word)
+                        _add_selector(part_clean)
+                        continue
+                    for word in _WORDS.findall(part):
+                        if (
+                            2 <= len(word) <= 64
+                            and word.casefold() not in _IGNORED_ABBREVS
+                            and is_code_shaped(word)
+                        ):
+                            _add_selector(word)
+                        else:
+                            _add_prose(word)
 
     # Remove any prose term that already duplicates a code selector.
     prose_terms = [term for term in prose_terms if term not in seen_selectors]
@@ -305,12 +319,37 @@ def recall_shortlist(
         is_tiny_corpus = corpus_size < _TINY_CORPUS_LIMIT
 
     total_content_terms = len(all_terms)
+    path_selectors = {sel for sel in code_selectors if _is_path_selector(sel)}
+    entity_selectors = {sel for sel in code_selectors if _ALNUM_ENTITY_RE.fullmatch(sel)}
+    matched_selectors = {sel for _, m_sel, _ in hit_analyses for sel in m_sel}
+    unmatched_entity_selectors = entity_selectors - matched_selectors
+
     admitted: list[tuple[SearchHit, bool]] = []
 
     for hit, matched_sel, matched_all in hit_analyses:
-        if code_selectors:
-            if matched_sel:
+        if path_selectors:
+            if any(sel in path_selectors for sel in matched_sel):
                 admitted.append((hit, True))
+            continue
+
+        if matched_sel:
+            admitted.append((hit, True))
+            continue
+
+        if code_selectors:
+            # Do not fall back to generic prose when the prompt named an entity tag
+            # (e.g. Cedar84/Pine54) that matched nothing in the store, or on tiny corpora.
+            if unmatched_entity_selectors or is_tiny_corpus:
+                continue
+            matched_prose = [term for term in matched_all if term not in code_selectors]
+            if len(matched_prose) >= _STRONG_PROSE_MIN_TERMS:
+                bm25_mag = abs(hit.lexical_rank) if hit.lexical_rank is not None else None
+                prose_idfs = [_idf(fallback_df.get(term, 0), effective_n) for term in matched_prose]
+                if (
+                    (bm25_mag is None or bm25_mag >= _STRONG_PROSE_MIN_BM25)
+                    and sum(prose_idfs) >= _STRONG_PROSE_MIN_IDF_SUM
+                ):
+                    admitted.append((hit, False))
             continue
 
         if not matched_all:
@@ -341,8 +380,9 @@ def recall_shortlist(
     if not admitted:
         return []
 
-    # When any admitted hit matched an explicit code selector, drop prose-only hits for other entities.
-    if any(has_sel for _, has_sel in admitted):
+    # Only drop prose hits when an explicit entity selector (like Maple42) matched, or when
+    # path selectors matched; generic new identifiers still allow stronger BM25 prose hits.
+    if any(has_sel for _, has_sel in admitted) and (path_selectors or entity_selectors):
         shortlist = [hit for hit, has_sel in admitted if has_sel]
     else:
         shortlist = [hit for hit, _ in admitted]

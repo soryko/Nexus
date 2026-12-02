@@ -265,6 +265,23 @@ def _format_validation_error(exc: ValidationError) -> str:
     return "; ".join(parts) if parts else "invalid tool arguments"
 
 
+def _compact_schema(node: Any, *, in_properties: bool = False) -> Any:
+    """Recursively strip redundant Pydantic JSON Schema ``title`` metadata keys."""
+    if isinstance(node, list):
+        return [_compact_schema(item, in_properties=False) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out: dict[str, Any] = {}
+    for key, value in node.items():
+        if key == "title" and not in_properties and isinstance(value, str):
+            continue
+        if key in ("properties", "$defs", "definitions") and isinstance(value, dict):
+            out[key] = {k: _compact_schema(v, in_properties=False) for k, v in value.items()}
+        else:
+            out[key] = _compact_schema(value, in_properties=False)
+    return out
+
+
 def _safe_error_text(text: str) -> bool:
     error_types = NexusError.__subclasses__()
     prefixes = tuple(f"{error_type.code}:" for error_type in error_types) + ("internal_error:",)
@@ -298,14 +315,30 @@ class SafeToolValidation:
                     if isinstance(tool, dict):
                         schema = tool.get("inputSchema") or tool.get("input_schema")
                         if isinstance(schema, dict):
-                            schema["additionalProperties"] = False
+                            compacted = _compact_schema(schema)
+                            compacted["additionalProperties"] = False
+                            if "inputSchema" in tool:
+                                tool["inputSchema"] = compacted
+                            else:
+                                tool["input_schema"] = compacted
+                        out_schema = tool.get("outputSchema") or tool.get("output_schema")
+                        if isinstance(out_schema, dict):
+                            compacted_out = _compact_schema(out_schema)
+                            if "outputSchema" in tool:
+                                tool["outputSchema"] = compacted_out
+                            else:
+                                tool["output_schema"] = compacted_out
                 return result
             if isinstance(result, BaseModel) and hasattr(result, "tools"):
                 tools = []
                 for tool in result.tools:
-                    schema = dict(tool.input_schema)
+                    schema = _compact_schema(dict(tool.input_schema))
                     schema["additionalProperties"] = False
-                    tools.append(tool.model_copy(update={"input_schema": schema}))
+                    updates: dict[str, Any] = {"input_schema": schema}
+                    raw_out = getattr(tool, "output_schema", None)
+                    if isinstance(raw_out, dict):
+                        updates["output_schema"] = _compact_schema(dict(raw_out))
+                    tools.append(tool.model_copy(update=updates))
                 return result.model_copy(update={"tools": tools})
             return result
         if ctx.method != "tools/call":
@@ -386,7 +419,10 @@ def create_server(
     database: Path | Callable[[], Path | None] | None = None,
     activity_journal: ActivityJournal | Callable[[], ActivityJournal | None] | None = None,
     enable_mcp_apps: bool = False,
+    tool_profile: Literal["full", "lean"] = "full",
 ) -> MCPServer:
+    if tool_profile not in ("full", "lean"):
+        raise ValueError(f"unsupported tool_profile: {tool_profile!r}")
     card_meta = INLINE_CARD_META if enable_mcp_apps else None
     policy = capture_policy if instructions else _OFF
     treatment = policy.metadata()
@@ -417,7 +453,7 @@ def create_server(
         structured_output=True,
     )
     def record(
-        content: str = Field(min_length=1, description="Exact UTF-8 text, <=65536 bytes"),
+        content: str = Field(min_length=1, description="UTF-8 text, <=65536 bytes"),
         idempotency_key: str | None = Field(default=None, min_length=1, max_length=128),
         kind: Kind = "observation",
         tags: tuple[str, ...] = (),
@@ -425,7 +461,7 @@ def create_server(
         snapshot: str | None = Field(default=None, max_length=256),
         references: list[ReferenceArg] = Field(default_factory=list, max_length=MAX_REFERENCES),
         space: str | None = Field(default=None, max_length=58,
-                                  description="Topic space slug (tag space/<slug>); check spaces first"),
+                                  description="Topic space slug (tag space/<slug>)"),
     ) -> ReceiptOutput:
         key = idempotency_key if idempotency_key is not None else _auto_idempotency_key()
         return _run(
@@ -444,18 +480,19 @@ def create_server(
     def get(memory_id: str = Field(min_length=1), revision_id: str | None = None) -> MemoryOutput:
         return _run(lambda: service.get(memory_id, revision_id), MemoryOutput)
 
-    @server.tool(
-        description="Compare a stored reference against bound-repo HEAD (excludes working tree/index); only on explicit user request.",
-        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
-        meta=card_meta,
-        structured_output=True,
-    )
-    def compare_at_head(
-        memory_id: str = Field(min_length=1),
-        revision_id: str = Field(min_length=1),
-        reference_ordinal: int = Field(ge=0, strict=True, description="Zero-based index in get's references for this revision"),
-    ) -> HeadComparisonOutput:
-        return _run(lambda: service.compare_at_head(memory_id, revision_id, reference_ordinal), HeadComparisonOutput)
+    if tool_profile == "full":
+        @server.tool(
+            description="Compare a stored reference against bound-repo HEAD (excludes working tree/index); only on explicit user request.",
+            annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+            meta=card_meta,
+            structured_output=True,
+        )
+        def compare_at_head(
+            memory_id: str = Field(min_length=1),
+            revision_id: str = Field(min_length=1),
+            reference_ordinal: int = Field(ge=0, strict=True, description="Zero-based index in get.references"),
+        ) -> HeadComparisonOutput:
+            return _run(lambda: service.compare_at_head(memory_id, revision_id, reference_ordinal), HeadComparisonOutput)
 
     @server.tool(
         description=(
@@ -469,7 +506,7 @@ def create_server(
         ctx: Context[Any, Any],
         memory_id: str = Field(min_length=1),
         expected_revision_id: str = Field(min_length=1),
-        content: str | None = Field(default=None, min_length=1, description="Exact UTF-8 text, <=65536 bytes"),
+        content: str | None = Field(default=None, min_length=1, description="UTF-8 text, <=65536 bytes"),
         idempotency_key: str | None = Field(default=None, min_length=1, max_length=128),
         kind: Kind | None = None,
         tags: tuple[str, ...] = (),
@@ -477,7 +514,7 @@ def create_server(
         snapshot: str | None = Field(default=None, max_length=256),
         references: list[ReferenceArg] = Field(default_factory=list, max_length=MAX_REFERENCES),
         space: str | None = Field(default=None, max_length=58,
-                                  description="Topic space slug (replaces space/* tag; null clears)"),
+                                  description="Topic space slug (null clears)"),
     ) -> ReceiptOutput:
         raw_args = _raw_tool_arguments.get()
         if raw_args is None:
@@ -499,18 +536,19 @@ def create_server(
 
         return _run(_apply, ReceiptOutput)
 
-    @server.tool(
-        description="Logically hide a memory at its expected current revision (historical reads then return not_found).",
-        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False),
-        structured_output=True,
-    )
-    def forget(
-        memory_id: str = Field(min_length=1),
-        expected_revision_id: str = Field(min_length=1),
-        idempotency_key: str | None = Field(default=None, min_length=1, max_length=128),
-    ) -> ReceiptOutput:
-        key = idempotency_key if idempotency_key is not None else _auto_idempotency_key()
-        return _run(lambda: service.forget(memory_id, expected_revision_id, key), ReceiptOutput)
+    if tool_profile == "full":
+        @server.tool(
+            description="Logically hide a memory at its expected current revision (historical reads then return not_found).",
+            annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False),
+            structured_output=True,
+        )
+        def forget(
+            memory_id: str = Field(min_length=1),
+            expected_revision_id: str = Field(min_length=1),
+            idempotency_key: str | None = Field(default=None, min_length=1, max_length=128),
+        ) -> ReceiptOutput:
+            key = idempotency_key if idempotency_key is not None else _auto_idempotency_key()
+            return _run(lambda: service.forget(memory_id, expected_revision_id, key), ReceiptOutput)
 
     @server.tool(
         description=(
@@ -521,52 +559,21 @@ def create_server(
         structured_output=True,
     )
     def search(
-        query: str | None = Field(default=None, max_length=1024, description="Literal text unless advanced is true"),
-        advanced: bool = Field(default=False, description="Interpret the query as FTS5 syntax"),
+        query: str | None = Field(default=None, max_length=1024, description="Literal query unless advanced=true"),
+        advanced: bool = Field(default=False, description="Use FTS5 syntax"),
         tags_all: tuple[str, ...] = (),
         tags_any: tuple[str, ...] = (),
         kinds: tuple[Kind, ...] = (),
         limit: int = Field(default=20, ge=1, le=100),
         cursor: str | None = Field(default=None, max_length=4096),
-        # The four reference filters are declared optional so an explicit null is accepted and
-        # means "absent": MCP clients routinely serialise an unset optional field that way, and a
-        # caller who omits a filter must not get a different answer for how its client encoded
-        # "unset". tags_all, tags_any and kinds keep refusing null — a deliberate, recorded
-        # divergence this slice does not reconcile, because they are not its to change.
-        #
-        # repository is declared str, not a Literal: B2b §8 makes an unrecognised value
-        # invalid_reference from the domain, and a Literal would turn it into a schema-level
-        # invalid_input instead. It still names no repository — two constants, no identifier.
-        #
-        # The other three carry no size constraint here for that same reason, and it is the
-        # same mistake made twice: §8 assigns "more than 32 values" and "path is too long"
-        # to invalid_reference, and a schema max_length returns invalid_input before the
-        # domain is ever reached. The limits are unchanged and still enforced — 32 by
-        # _normalized_reference_filter, 1024 by validate_reference_path — and are stated in
-        # the description instead, so a client still learns them from the schema.
-        #
-        # The rule this follows is narrow, and is not "keep domain constraints off the MCP
-        # schema". Schema constraints are useful and several stay: query keeps max_length
-        # 1024 and cursor max_length 4096, because no contract clause promises a particular
-        # code for those, so refusing them at the boundary costs nothing. The requirement is
-        # that schema and domain agree on the accepted inputs and on the unit each limit
-        # counts, and that schema validation must not preempt an error code the contract
-        # assigns — here, §8's invalid_reference.
-        #
-        # Removing these three does not tighten what is accepted. The schema counted 1024
-        # *characters* where validate_reference_path counts 1024 *bytes*, so it was the
-        # looser of the two and the domain still ran behind it: an oversized multi-byte
-        # prefix was admitted to domain validation, which already refused it with the right
-        # code. What changes is the code returned for the oversized ASCII case, not the set
-        # of inputs the tool accepts.
-        repository: str | None = Field(default=None, description='"any" or "bound"; names no repository'),
+        repository: str | None = Field(default=None, description='"any" or "bound"'),
         reference_paths: tuple[str, ...] | None = Field(
-            default=None, description=f"at most {MAX_REFERENCE_FILTER_VALUES} paths, each at most 1024 bytes"),
-        reference_path_prefix: str | None = Field(default=None, description="at most 1024 bytes"),
+            default=None, description=f"<= {MAX_REFERENCE_FILTER_VALUES} paths, <= 1024 bytes each"),
+        reference_path_prefix: str | None = Field(default=None, description="<= 1024 bytes"),
         reference_commits: tuple[str, ...] | None = Field(
-            default=None, description=f"at most {MAX_REFERENCE_FILTER_VALUES} object ids"),
+            default=None, description=f"<= {MAX_REFERENCE_FILTER_VALUES} commit OIDs"),
         space: str | None = Field(default=None, max_length=58,
-                                  description="Only memories filed in this space; shorthand for tags_all space/<slug>"),
+                                  description="Space slug filter (tags_all space/<slug>)"),
     ) -> SearchOutput:
         return _run(
             lambda: service.search(
@@ -579,68 +586,69 @@ def create_server(
             SearchOutput,
         )
 
-    @server.tool(
-        description="List revision chain newest-first (changes only, no rationale). Use get with revision_id to read older revisions.",
-        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
-        structured_output=True,
-    )
-    def history(
-        memory_id: str = Field(min_length=1),
-        limit: int = Field(default=20, ge=1, le=100),
-        cursor: str | None = Field(default=None, max_length=4096),
-    ) -> HistoryOutput:
-        return _run(lambda: service.history(memory_id, limit, cursor), HistoryOutput)
+    if tool_profile == "full":
+        @server.tool(
+            description="List revision chain newest-first (changes only, no rationale). Use get with revision_id to read older revisions.",
+            annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+            structured_output=True,
+        )
+        def history(
+            memory_id: str = Field(min_length=1),
+            limit: int = Field(default=20, ge=1, le=100),
+            cursor: str | None = Field(default=None, max_length=4096),
+        ) -> HistoryOutput:
+            return _run(lambda: service.history(memory_id, limit, cursor), HistoryOutput)
 
-    @server.tool(
-        description="Report store, lexical index, repo binding/verification, scope, version, DB fingerprint, and logging state.",
-        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
-        meta=card_meta,
-        structured_output=True,
-    )
-    def status() -> StatusOutput:
-        def report() -> dict[str, Any]:
-            stored = asdict(service.status())
-            if usage is None:
-                log_state, written, failures = "off", None, None
-            else:
-                log_state = "failing" if usage.write_failures else "on"
-                written, failures = usage.events_written, usage.write_failures
-            if callable(database):
-                resolved_db = database()
-                resolved_fingerprint = database_location_fingerprint(resolved_db) if resolved_db is not None else None
-            else:
-                resolved_fingerprint = static_fingerprint
-            return {
-                **stored,
-                "namespace": service.scope.namespace,
-                "actor": service.scope.actor,
-                "service_version": service_version,
-                "database_location_fingerprint": resolved_fingerprint,
-                **treatment,
-                "usage_log": log_state,
-                "usage_events_written": written,
-                "usage_write_failures": failures,
-            }
+        @server.tool(
+            description="Report store, lexical index, repo binding/verification, scope, version, DB fingerprint, and logging state.",
+            annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+            meta=card_meta,
+            structured_output=True,
+        )
+        def status() -> StatusOutput:
+            def report() -> dict[str, Any]:
+                stored = asdict(service.status())
+                if usage is None:
+                    log_state, written, failures = "off", None, None
+                else:
+                    log_state = "failing" if usage.write_failures else "on"
+                    written, failures = usage.events_written, usage.write_failures
+                if callable(database):
+                    resolved_db = database()
+                    resolved_fingerprint = database_location_fingerprint(resolved_db) if resolved_db is not None else None
+                else:
+                    resolved_fingerprint = static_fingerprint
+                return {
+                    **stored,
+                    "namespace": service.scope.namespace,
+                    "actor": service.scope.actor,
+                    "service_version": service_version,
+                    "database_location_fingerprint": resolved_fingerprint,
+                    **treatment,
+                    "usage_log": log_state,
+                    "usage_events_written": written,
+                    "usage_write_failures": failures,
+                }
 
-        try:
-            return StatusOutput.model_validate(report())
-        except NexusError as error:
-            return _error(error.code, str(error))
-        except Exception:
-            return _error("internal_error", "operation failed")
+            try:
+                return StatusOutput.model_validate(report())
+            except NexusError as error:
+                return _error(error.code, str(error))
+            except Exception:
+                return _error("internal_error", "operation failed")
 
-    @server.tool(
-        description="List active topic spaces with memory counts, newest first. Reuse an existing space before creating a new one.",
-        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
-        structured_output=True,
-    )
-    def spaces() -> SpacesOutput:
-        try:
-            return SpacesOutput(spaces=[SpaceOutput.model_validate(asdict(item)) for item in service.spaces()])
-        except NexusError as error:
-            return _error(error.code, str(error))
-        except Exception:
-            return _error("internal_error", "operation failed")
+        @server.tool(
+            description="List active topic spaces with memory counts, newest first. Reuse an existing space before creating a new one.",
+            annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+            structured_output=True,
+        )
+        def spaces() -> SpacesOutput:
+            try:
+                return SpacesOutput(spaces=[SpaceOutput.model_validate(asdict(item)) for item in service.spaces()])
+            except NexusError as error:
+                return _error(error.code, str(error))
+            except Exception:
+                return _error("internal_error", "operation failed")
 
     if enable_mcp_apps:
         register_mcp_apps(server, service, capture_policy=policy.name)
@@ -703,6 +711,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="Append one content-free JSON line per tool call to this private file")
     parser.add_argument("--mcp-apps", action="store_true",
                         help="Expose SEP-1865 ui:// MCP App resources and tool metadata")
+    parser.add_argument("--tool-profile", choices=("full", "lean"), default="full",
+                        help="Tool surface profile: full (all 9 tools) or lean (search, get, record, revise)")
     return parser
 
 
@@ -805,6 +815,7 @@ def main(argv: list[str] | None = None) -> int:
             usage=usage,
             database=db_path,
             enable_mcp_apps=args.mcp_apps,
+            tool_profile=args.tool_profile,
         ).run()
     finally:
         _write_stop(usage, "end_of_input")

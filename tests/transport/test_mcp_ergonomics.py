@@ -601,3 +601,69 @@ def test_instructions_and_tool_descriptions_meet_50_percent_budget(tmp_path: Pat
             assert len(_EXPLICIT.text or "") + tool_desc_chars <= BASELINE_EXPLICIT_BUDGET // 2
 
     anyio.run(check)
+
+
+def _has_title_metadata(node: Any) -> bool:
+    if isinstance(node, list):
+        return any(_has_title_metadata(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    for key, val in node.items():
+        if key == "title" and isinstance(val, str):
+            return True
+        if _has_title_metadata(val):
+            return True
+    return False
+
+
+def test_mcp_tool_schemas_strip_titles_and_respect_size_budget(tmp_path: Path) -> None:
+    svc = MemoryService(SQLiteRepository(tmp_path / "m.sqlite3"), Scope("compact", "local"))
+    srv = create_server(svc)
+
+    async def check() -> None:
+        async with Client(srv) as client:
+            tools = (await client.list_tools()).tools
+            assert len(tools) == 9
+            input_chars = 0
+            for tool in tools:
+                assert not _has_title_metadata(tool.input_schema), f"title left in {tool.name}.input_schema"
+                if tool.output_schema is not None:
+                    assert not _has_title_metadata(tool.output_schema), f"title left in {tool.name}.output_schema"
+                input_chars += len(json.dumps(tool.input_schema))
+            assert input_chars <= 6500, f"compacted input_schema total too large: {input_chars}"
+
+    anyio.run(check)
+
+
+def test_lean_tool_profile_exposes_core_four_tools_and_works_end_to_end(tmp_path: Path) -> None:
+    svc = MemoryService(SQLiteRepository(tmp_path / "m.sqlite3"), Scope("lean", "local"))
+    srv = create_server(svc, tool_profile="lean")
+
+    async def check() -> None:
+        async with Client(srv) as client:
+            tools = (await client.list_tools()).tools
+            assert {tool.name for tool in tools} == {"search", "get", "record", "revise"}
+
+            rec = await client.call_tool("record", {"content": "lean profile fact", "tags": ["lean"]})
+            assert not rec.is_error
+            mid = rec.structured_content["memory_id"]
+            rev1 = rec.structured_content["revision_id"]
+
+            hits = await client.call_tool("search", {"query": "lean profile"})
+            assert not hits.is_error
+            assert [h["memory_id"] for h in hits.structured_content["hits"]] == [mid]
+
+            got = await client.call_tool("get", {"memory_id": mid})
+            assert not got.is_error
+            assert got.structured_content["content"] == "lean profile fact"
+
+            patched = await client.call_tool(
+                "revise",
+                {"memory_id": mid, "expected_revision_id": rev1, "content": "lean profile v2"},
+            )
+            assert not patched.is_error
+            got2 = await client.call_tool("get", {"memory_id": mid})
+            assert got2.structured_content["content"] == "lean profile v2"
+            assert got2.structured_content["tags"] == ["lean"]
+
+    anyio.run(check)
