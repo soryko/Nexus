@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -15,114 +14,16 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from nexus_memory.domain.errors import RepositoryMismatch
-from nexus_memory.domain.models import SPACE, SearchHit, SearchQuery, space_of
+from nexus_memory.domain.models import SPACE, SearchHit, space_of
 from nexus_memory.git.identity import locate_without_git
 from nexus_memory.git.token import read_token
-from nexus_memory.lexical import is_code_shaped
 from nexus_memory.memory import MemoryService
-
-_WORDS = re.compile(r"\w+(?:[./_-]\w+)*", re.UNICODE)
-_TOPIC_PREFIX = re.compile(r"^\s*(?:for|on|in)\s+([^,\n]{1,80}),\s*\S", re.IGNORECASE)
-_TOPIC_SUFFIX = re.compile(r"\b(?:for|on)\s+((?:[^\W\d_]+\s+){1,3}[^\W\d_]+)[.?!]?\s*$", re.IGNORECASE)
-_STOPWORDS = frozenset("""a an and are as at be been but by can could do does for from have help how i in is it
-just me my of on or our please should that the their them then there these they this to
-use want was we what when where which why will with would you your yes okay ok explain
-add change implement integrate make need project code memory nexus codex find search look up tell
-avec cette dans des est faire les mais mon nous oui par pas pour que qui sur une vous
-""".split())
-
-
-def _prompt_terms(prompt: str) -> tuple[list[str], set[str]]:
-    tokens = [word for word in _WORDS.findall(prompt)
-              if 3 <= len(word) <= 64 and word.casefold() not in _STOPWORDS]
-    words = list(dict.fromkeys(word.casefold() for word in tokens))
-    selectors = {word.casefold() for word in tokens if is_code_shaped(word)}
-    # In an explicit topic preface ("For cedar deliveries, ..."), matching the
-    # topic says nothing about the operation that follows it.
-    preface = _TOPIC_PREFIX.match(prompt)
-    if preface and not selectors:
-        topic = {word.casefold() for word in _WORDS.findall(preface[1])}.intersection(words)
-        if 0 < len(topic) <= 3:
-            selectors = topic
-    # Prefer exact symbols and paths even when they occur late in the user prompt.
-    words.sort(key=lambda word: word not in selectors)
-    query = []
-    size = 0
-    for word in words[:32]:
-        size += len(word.encode("utf-8")) + 1
-        if size > 1024:
-            break
-        query.append(word)
-    return query, selectors
+from nexus_memory.recall import recall_shortlist
 
 
 def _recall_candidates(service: MemoryService, prompt: str) -> list[SearchHit] | None:
     """None means no lexical hits; an empty shortlist means hits failed admission."""
-    query, selectors = _prompt_terms(prompt)
-    if not query or not selectors.issubset(query):
-        return None
-
-    hits = service.search(SearchQuery(query=" ".join(query), limit=24)).hits
-    if not hits:
-        return None
-    # A trailing qualifier is a subject only when this shortlist contains a
-    # stored topic of that class. "For sixty days" is ordinarily a duration.
-    suffix = _TOPIC_SUFFIX.search(prompt)
-    if suffix:
-        subject = suffix[1].casefold().split()
-        if subject[0] == "the":
-            subject = subject[1:]
-        topics = []
-        for hit in hits:
-            prefix = _TOPIC_PREFIX.match(hit.excerpt.lstrip("…"))
-            topic = _WORDS.findall(prefix[1].casefold()) if prefix else []
-            topics.append(topic[1:] if topic[:1] == ["the"] else topic)
-        if len(subject) >= 2 and any(topic[-1:] == subject[-1:] for topic in topics):
-            selectors.update(subject)
-            if not selectors.issubset(query):
-                return []
-            # Compare the entire declared subject. Another subject mentioned
-            # later in the same record cannot override its topic preface.
-            phrase = " " + " ".join(subject) + " "
-            hits = [hit for hit, topic in zip(hits, topics) if topic == subject or (
-                not topic and phrase in " " + " ".join(_WORDS.findall(hit.excerpt.casefold())) + " ")]
-    terms = set(query)
-    matches = [terms.intersection(word.casefold() for word in _WORDS.findall(hit.excerpt))
-               for hit in hits]
-    if len(terms) == 1:
-        return [hit for hit, matched in zip(hits, matches) if matched][:3]
-
-    # A bounded FTS page is a shortlist. Shared vocabulary can rank highly even
-    # when every record is about a different task. Count it as supporting context
-    # only when a separate, discriminating task term also matches.
-    tasks = terms - selectors
-    scoped = [matched for matched in matches if selectors.issubset(matched)]
-    comparison = scoped if len(scoped) > 1 else matches
-    qualified = []
-    for hit, matched in zip(hits, matches):
-        if selectors and not selectors.issubset(matched):
-            continue
-        support = matched - selectors
-        if support == tasks:
-            qualified.append((hit, support))
-        elif len(support) >= 2:
-            # A conjunction may distinguish a task even when its individual
-            # terms are common. With no comparison, require broad task coverage.
-            covering = sum(support.issubset(other) for other in comparison)
-            distinctive = 2 * covering <= len(comparison)
-            sole_subject = len(scoped) == 1 and 2 * len(support) >= len(tasks)
-            if distinctive or sole_subject:
-                qualified.append((hit, support))
-    if not qualified:
-        return []
-
-    # Prefer records supported by the most distinct task terms. Equal scores
-    # with different supporting words leave the intended operation ambiguous.
-    strongest = max(len(support) for _, support in qualified)
-    leaders = [(hit, support) for hit, support in qualified if len(support) == strongest]
-    if any(support != leaders[0][1] for _, support in leaders):
-        return []
-    return [hit for hit, _ in leaders[:3]]
+    return recall_shortlist(service, prompt)
 
 
 def checkout_root(cwd: Path) -> Path:
