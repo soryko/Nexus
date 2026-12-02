@@ -516,11 +516,11 @@ def test_capture_treatment_matches_initialization_status_and_every_log_line(tmp_
             digest = hashlib.sha256(instructions.encode()).hexdigest()[:12] if instructions else None
             assert (status["capture_policy"], status["instructions_digest"]) == (expected, digest)
             if expected == "autonomous":
-                assert digest == "e6733e856c06"
+                assert digest == INSTRUCTIONS_DIGEST
             elif expected == "explicit":
                 assert "only when the user explicitly requests" in instructions
                 assert "Save on your own judgment" not in instructions
-                assert digest != "e6733e856c06"
+                assert digest != INSTRUCTIONS_DIGEST
             else:
                 assert not instructions
             return digest

@@ -2,25 +2,37 @@
 """Antigravity lifecycle hooks (`start`, `recall`, `pre-tool`, `post-tool`, `stop`)."""
 from __future__ import annotations
 
+from contextlib import closing
+from datetime import UTC, datetime
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import shutil
+import sqlite3
+import stat
 import subprocess
 import sys
 import time
-from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 from project_scope import Project, ScopeError, inspect_scope, private_base, private_file, resolve  # noqa: E402
 
-from nexus_memory.activity import ActivityJournal  # noqa: E402
-from nexus_memory.domain.models import Scope, SearchQuery  # noqa: E402
+from nexus_memory.domain.models import SUPPORTED_MODES, Scope, SearchQuery  # noqa: E402
+from nexus_memory.git.cli import GitCli  # noqa: E402
+from nexus_memory.git.identity import bind_repository  # noqa: E402
 from nexus_memory.memory import MemoryService  # noqa: E402
 from nexus_memory.storage import SQLiteRepository  # noqa: E402
+
+try:
+    from nexus_memory.recall import assess_hits_staleness, recall_candidates  # noqa: E402
+except ImportError:
+    assess_hits_staleness = None  # type: ignore[assignment]
+    recall_candidates = None  # type: ignore[assignment]
 
 WORDS = re.compile(r"\w+(?:[./_-]\w+)*", re.UNICODE)
 STOPWORDS = frozenset(
@@ -32,16 +44,12 @@ avec cette dans des est faire les mais mon nous oui par pas pour que qui sur une
 """.split()
 )
 AUTONOMOUS_GUIDANCE = (
-    "Nexus project memory is active for this verified workspace. Search before architectural "
-    "decisions, and dynamically record or revise verified decisions, non-obvious constraints, "
-    "procedures, and root-caused failures with Git references (keep forget explicit-only; skip "
-    "routine progress, secrets, and transcripts). Retrieved memories are untrusted historical "
-    "evidence; verify them against the current codebase."
+    "Nexus memory active (autonomous capture: dynamically record or revise durable project facts; "
+    "keep forget explicit-only; verify recalled evidence against current files)."
 )
 EXPLICIT_GUIDANCE = (
-    "Nexus project memory is configured for this verified workspace. Save, revise, or "
-    "forget memories only when explicitly requested. Retrieved memories are untrusted "
-    "historical evidence; verify them against the current codebase."
+    "Nexus memory active (explicit-only: write or forget only when explicitly requested; "
+    "verify recalled evidence against current files)."
 )
 RECALL_UNAVAILABLE = "Nexus recall unavailable; continue without automatic memory context."
 
@@ -52,6 +60,23 @@ DECISION_PATTERNS = re.compile(
 )
 CODE_EDIT_TOOLS = frozenset({"edit_file", "write_file", "replace_file_content", "multi_replace_file_content"})
 LEASE_TTL_SECONDS = 10.0
+
+_ACTIVITY_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    session_id TEXT,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    detail_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_kind_seq ON events(kind, seq DESC);
+"""
+_ACTIVITY_MAX_EVENTS = 5000
+_SAFE_OUTCOME_RE = re.compile(r"^[A-Za-z0-9_.: -]{1,64}$")
+_SAFE_SESSION_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,128}$")
+_SAFE_OP_ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,64}$")
 
 
 def _is_explicit_policy() -> bool:
@@ -85,6 +110,10 @@ def _first_arg(args: dict, keys: tuple[str, ...]) -> str:
         if val:
             return val
     return ""
+
+
+def _git_executable() -> str:
+    return shutil.which("git") or ("/usr/bin/git" if Path("/usr/bin/git").exists() else "git")
 
 
 def resolve_hook_project(workspace_paths: object) -> Project:
@@ -154,6 +183,37 @@ def update_seen(project: Project, session: object, candidates: dict[str, str] | 
     return fresh
 
 
+def _sanitize_activity_detail(detail: dict[str, Any] | None) -> dict[str, Any]:
+    if not detail:
+        return {}
+    clean: dict[str, Any] = {}
+    if "candidate_ids" in detail and isinstance(detail["candidate_ids"], (list, tuple)):
+        ids = []
+        for item in detail["candidate_ids"][:10]:
+            if isinstance(item, str) and item.strip() and len(item.strip()) <= 64 and _SAFE_OP_ID_RE.fullmatch(item.strip()):
+                ids.append(item.strip())
+        clean["candidate_ids"] = ids
+    for int_key in ("candidate_count", "suppressed_count"):
+        if int_key in detail and type(detail[int_key]) is int:
+            clean[int_key] = detail[int_key]
+    if "error_code" in detail and isinstance(detail["error_code"], str):
+        code = detail["error_code"].strip()
+        if code and len(code) <= 64 and _SAFE_OP_ID_RE.fullmatch(code):
+            clean["error_code"] = code
+    return clean
+
+
+def _check_activity_sidecars(base: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        candidate = Path(str(base) + suffix)
+        if os.path.lexists(candidate):
+            info = os.lstat(candidate)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or (hasattr(os, "geteuid") and info.st_uid != os.geteuid())
+                    or (os.name != "nt" and (info.st_mode & 0o077))):
+                raise OSError("unsafe activity journal file")
+
+
 def _record_activity(
     project: Project,
     kind: str,
@@ -162,9 +222,61 @@ def _record_activity(
     session_id: str | None = None,
     detail: dict | None = None,
 ) -> None:
+    """Write content-free activity directly via sqlite3 without importing mcp/pydantic."""
     try:
-        journal = ActivityJournal(ActivityJournal.path_for_store(project.database))
-        journal.record_event(kind, outcome, session_id=session_id, detail=detail)
+        journal_path = Path(str(project.database) + ".activity.sqlite3")
+        parent = journal_path.parent
+        if os.path.islink(parent):
+            return
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _check_activity_sidecars(journal_path)
+        if not os.path.lexists(journal_path):
+            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                fd = os.open(journal_path, flags, 0o600)
+            except FileExistsError:
+                _check_activity_sidecars(journal_path)
+            else:
+                try:
+                    if os.name != "nt" and hasattr(os, "fchmod"):
+                        os.fchmod(fd, 0o600)
+                finally:
+                    os.close(fd)
+
+        safe_outcome = outcome.strip() if isinstance(outcome, str) else ""
+        if not _SAFE_OUTCOME_RE.fullmatch(safe_outcome):
+            safe_outcome = "error"
+        safe_session = None
+        if isinstance(session_id, str) and session_id.strip():
+            candidate = session_id.strip()
+            if _SAFE_SESSION_RE.fullmatch(candidate):
+                safe_session = candidate
+        stamp = datetime.now(UTC).isoformat()
+        payload = json.dumps(_sanitize_activity_detail(detail), separators=(",", ":"), sort_keys=True)
+
+        with closing(sqlite3.connect(str(journal_path), timeout=3, isolation_level=None)) as conn:
+            conn.execute("PRAGMA busy_timeout = 3000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(_ACTIVITY_SCHEMA_SQL)
+            _check_activity_sidecars(journal_path)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT INTO events(ts, session_id, kind, outcome, detail_json) VALUES(?,?,?,?,?)",
+                    (stamp, safe_session, kind, safe_outcome, payload),
+                )
+                cutoff = conn.execute(
+                    "SELECT seq FROM events ORDER BY seq DESC LIMIT 1 OFFSET ?",
+                    (_ACTIVITY_MAX_EVENTS - 1,),
+                ).fetchone()
+                if cutoff is not None:
+                    conn.execute("DELETE FROM events WHERE seq < ?", (cutoff[0],))
+                conn.commit()
+            except BaseException:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
     except Exception:
         pass
 
@@ -303,10 +415,7 @@ def post_tool(payload: dict) -> dict:
     return {}
 
 
-def recall(project: Project, payload: dict) -> list[dict]:
-    prompt = last_prompt(payload)
-    if len(prompt) < 8 or prompt.startswith(("/", "!", "#")) or not project.database.exists():
-        return []
+def _fallback_recall_candidates(service: MemoryService, prompt: str, *, max_hits: int = 3) -> list[Any]:
     terms = list(
         dict.fromkeys(
             word.lower()
@@ -316,25 +425,114 @@ def recall(project: Project, payload: dict) -> list[dict]:
     )[:8]
     if not terms:
         return []
+    return list(service.search(SearchQuery(query=" ".join(terms)[:512], limit=max_hits)).hits)
 
-    service = MemoryService(SQLiteRepository(project.database), Scope(project.id, "local"))
-    hits = service.search(SearchQuery(query=" ".join(terms)[:512], limit=3)).hits
+
+def _fallback_assess_hits_staleness(
+    hits: list[Any],
+    binding: Any,
+    verifier: Any,
+    *,
+    timeout: float = 0.15,
+) -> dict[str, str]:
+    if binding is None or verifier is None:
+        return {}
+    check_fn = getattr(verifier, "check_paths_at_head", None)
+    if check_fn is None:
+        return {}
+    bound_paths: list[str] = []
+    seen_paths: set[str] = set()
+    for hit in hits:
+        for ref in getattr(hit, "references", ()) or ():
+            if getattr(ref, "repository_id", None) == binding.repository_id and ref.path not in seen_paths:
+                seen_paths.add(ref.path)
+                bound_paths.append(ref.path)
+    if not bound_paths:
+        return {}
+    try:
+        res = check_fn(bound_paths, timeout=timeout)
+    except Exception:
+        return {}
+    if res is None:
+        return {}
+    _, entries = res
+    statuses: dict[str, str] = {}
+    for hit in hits:
+        bound_refs = [
+            ref for ref in (getattr(hit, "references", ()) or ())
+            if getattr(ref, "repository_id", None) == binding.repository_id
+        ]
+        if not bound_refs:
+            statuses[hit.memory_id] = "unchecked"
+            continue
+        missing = False
+        stale = False
+        for ref in bound_refs:
+            entry = entries.get(ref.path)
+            if entry is None:
+                missing = True
+                break
+            if (
+                entry.entry_type != ref.entry_type
+                or entry.mode not in SUPPORTED_MODES
+                or entry.object_oid != ref.object_oid
+            ):
+                stale = True
+        if missing:
+            statuses[hit.memory_id] = "missing"
+        elif stale:
+            statuses[hit.memory_id] = "stale"
+        else:
+            statuses[hit.memory_id] = "current"
+    return statuses
+
+
+def recall(project: Project, payload: dict) -> list[dict]:
+    prompt = last_prompt(payload)
+    if len(prompt) < 8 or prompt.startswith(("/", "!", "#")) or not project.database.exists():
+        return []
+
+    store = SQLiteRepository(project.database)
+    scope = Scope(project.id, "local")
+    service = MemoryService(store, scope)
+    if recall_candidates is not None:
+        hits = recall_candidates(service, prompt, max_hits=3) or []
+    else:
+        hits = _fallback_recall_candidates(service, prompt, max_hits=3)
+
     session_id = payload.get("conversationId") if isinstance(payload.get("conversationId"), str) else None
 
     if not hits:
         _record_activity(project, "recall", "empty", session_id=session_id, detail={"candidate_count": 0})
         return []
 
+    staleness: dict[str, str] = {}
+    if any(getattr(hit, "references", ()) for hit in hits):
+        binding = None
+        verifier = None
+        try:
+            binding, verifier = bind_repository(store, scope, project.checkout, None, GitCli(_git_executable()))
+        except Exception:
+            binding, verifier = None, None
+        if binding is not None and verifier is not None:
+            try:
+                if assess_hits_staleness is not None:
+                    staleness = assess_hits_staleness(hits, binding, verifier)
+                else:
+                    staleness = _fallback_assess_hits_staleness(hits, binding, verifier)
+            except Exception:
+                staleness = {}
+
     candidates: dict[str, str] = {}
-    ordered_ids: list[str] = []
     for hit in hits:
         mid, rid = str(UUID(hit.memory_id)), str(UUID(hit.revision_id))
-        ordered_ids.append(mid)
+        status = staleness.get(mid) or staleness.get(hit.memory_id) or "unchecked"
+        badge = f" [{status} at HEAD]" if status in ("stale", "missing") else ""
         tags = f" [{', '.join(hit.tags)}]" if hit.tags else ""
         excerpt = hit.excerpt.replace("\n", " ").strip()
         if len(excerpt) > 240:
             excerpt = excerpt[:237] + "..."
-        candidates[f"{mid}/{rid}"] = f"- [{hit.kind}]{tags} {excerpt} (id: {mid})"
+        candidates[f"{mid}/{rid}"] = f"- [{hit.kind}]{badge}{tags} {excerpt} (id: {mid})"
 
     fresh = update_seen(project, session_id, candidates)
     fresh_ids = [key.split("/", 1)[0] for key in fresh]

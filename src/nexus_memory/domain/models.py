@@ -14,6 +14,22 @@ DIGEST_VERSION = 1
 # Version of the digest used by a request that carries references. A different function
 # computes it; the frozen version-1 function is never edited.
 REFERENCE_DIGEST_VERSION = 2
+# Version of the digest used by patch-style revise requests.
+PATCH_DIGEST_VERSION = 3
+
+StalenessStatus = Literal["current", "stale", "missing", "unchecked"]
+
+
+class _UnsetType:
+    """Sentinel distinguishing omitted patch fields from explicit None/empty values."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _UnsetType()
 TAG = re.compile(r"[a-z0-9][a-z0-9._/-]{0,63}\Z")
 # A space is a project-local topic bucket that the agent names and creates itself. It is stored
 # as one ordinary tag, so it needs no schema change, revise carries it like any other tag, and
@@ -176,6 +192,16 @@ class RepositoryBinding:
     locator: str | None
 
 
+def _valid_content(content: object) -> str:
+    try:
+        content_size = len(content.encode("utf-8")) if isinstance(content, str) else 0
+    except UnicodeEncodeError as error:
+        raise InvalidInput("content must be valid UTF-8") from error
+    if not isinstance(content, str) or not content or content_size > 65536:
+        raise InvalidInput("content must be nonempty and at most 65536 UTF-8 bytes")
+    return content
+
+
 @dataclass(frozen=True, slots=True)
 class MemoryInput:
     content: str
@@ -186,20 +212,10 @@ class MemoryInput:
     references: tuple[ReferenceInput, ...] = ()
 
     def __post_init__(self) -> None:
-        try:
-            content_size = len(self.content.encode("utf-8")) if isinstance(self.content, str) else 0
-        except UnicodeEncodeError as error:
-            raise InvalidInput("content must be valid UTF-8") from error
-        if not isinstance(self.content, str) or not self.content or content_size > 65536:
-            raise InvalidInput("content must be nonempty and at most 65536 UTF-8 bytes")
+        _valid_content(self.content)
         if self.kind not in KINDS:
             raise InvalidInput("unsupported memory kind")
-        try:
-            normalized = tuple(sorted({tag.strip().lower() for tag in self.tags}))
-        except (TypeError, AttributeError) as error:
-            raise InvalidInput("tags must be strings") from error
-        if len(normalized) > 16 or any(not TAG.fullmatch(tag) for tag in normalized):
-            raise InvalidInput("invalid tags")
+        normalized = _normalized_tags(self.tags, "tags")
         # No space rule here: tags valid before spaces existed (space/auth/api, two space/ tags)
         # must stay valid, or an identical retry and a tag-preserving revise of a stored record
         # would fail. One space per memory is enforced by the space argument (with_space); a tag
@@ -210,6 +226,45 @@ class MemoryInput:
             _valid_utf8(self.snapshot, "snapshot", 256)
         object.__setattr__(self, "tags", normalized)
         object.__setattr__(self, "references", _normalized_references(self.references))
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryPatch:
+    """Partial update for ``revise_patch``. Omitted fields remain ``UNSET``."""
+
+    content: str | _UnsetType = UNSET
+    kind: str | _UnsetType = UNSET
+    tags: tuple[str, ...] | _UnsetType = UNSET
+    source_uri: str | None | _UnsetType = UNSET
+    snapshot: str | None | _UnsetType = UNSET
+    references: tuple[ReferenceInput, ...] | _UnsetType = UNSET
+    space: str | None | _UnsetType = UNSET
+
+    def __post_init__(self) -> None:
+        if (
+            self.content is UNSET
+            and self.kind is UNSET
+            and self.tags is UNSET
+            and self.source_uri is UNSET
+            and self.snapshot is UNSET
+            and self.references is UNSET
+            and self.space is UNSET
+        ):
+            raise InvalidInput("revise requires at least one field to change")
+        if self.content is not UNSET:
+            _valid_content(self.content)
+        if self.kind is not UNSET and self.kind not in KINDS:
+            raise InvalidInput("unsupported memory kind")
+        if self.tags is not UNSET:
+            object.__setattr__(self, "tags", _normalized_tags(self.tags, "tags"))
+        if self.source_uri is not UNSET and self.source_uri is not None:
+            _valid_utf8(self.source_uri, "source_uri", 2048)
+        if self.snapshot is not UNSET and self.snapshot is not None:
+            _valid_utf8(self.snapshot, "snapshot", 256)
+        if self.references is not UNSET:
+            object.__setattr__(self, "references", _normalized_references(self.references))
+        if self.space is not UNSET and self.space is not None:
+            object.__setattr__(self, "space", space_tag(self.space)[len(SPACE_PREFIX):])
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +289,7 @@ class MemoryView:
     created_at: str
     current_revision_id: str
     references: tuple[VerifiedReference, ...] = ()
+    staleness: StalenessStatus = "unchecked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +330,11 @@ def _space_name(tag: object) -> str | None:
     return name if SPACE.fullmatch(name) else None
 
 
+def without_space(tags: tuple[str, ...]) -> tuple[str, ...]:
+    """Tags with any well-formed space tag removed; ordinary and legacy tags stay."""
+    return tuple(t for t in tags if _space_name(t) is None)
+
+
 def with_space(tags: tuple[str, ...], space: str | None) -> tuple[str, ...]:
     """Tags with the given space replacing any space already present; unchanged when space is None.
 
@@ -282,9 +343,7 @@ def with_space(tags: tuple[str, ...], space: str | None) -> tuple[str, ...]:
     """
     if space is None:
         return tuple(tags)
-    tag = space_tag(space)
-    kept = tuple(t for t in tags if _space_name(t) is None)
-    return (*kept, tag)
+    return (*without_space(tags), space_tag(space))
 
 
 def spaces_of(tags: tuple[str, ...]) -> tuple[str, ...]:

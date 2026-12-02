@@ -1,0 +1,76 @@
+{
+  "schema_version": "a1-v2.0",
+  "benchmark_id": "a1-v2-antigravity-gate",
+  "description": "Three-arm Antigravity CLI evaluation and go/no-go gate for Nexus Phase 1 ergonomics, Phase 2 recall abstention, and batched HEAD-staleness badges.",
+  "cli": {
+    "executable": "agy",
+    "prompt_flag_syntax": "-p=",
+    "output_format": "json",
+    "model": "gemini-2.5-pro",
+    "effort": "medium",
+    "mode": "auto",
+    "disable_slash_commands": true,
+    "dangerously_skip_permissions": true,
+    "wall_clock_s": 300,
+    "max_turns": 20
+  },
+  "arms": {
+    "arm0": {
+      "id": "arm0",
+      "label": "No memory (baseline)",
+      "memory_mode": "none",
+      "use_memory_md": false,
+      "use_nexus": false
+    },
+    "arm1": {
+      "id": "arm1",
+      "label": "Flat MEMORY.md",
+      "memory_mode": "flat_markdown",
+      "use_memory_md": true,
+      "memory_md_filename": "MEMORY.md",
+      "use_nexus": false
+    },
+    "arm2": {
+      "id": "arm2",
+      "label": "Nexus (ergonomics + abstention + HEAD staleness)",
+      "memory_mode": "nexus",
+      "use_memory_md": false,
+      "use_nexus": true
+    }
+  },
+  "suite": {
+    "tasks_file": "benchmarks/agent/a1-v2-tasks.json",
+    "buckets": [
+      "relevant_fresh",
+      "relevant_stale",
+      "distractor"
+    ],
+    "tasks_per_bucket": 5,
+    "total_tasks": 15
+  },
+  "store": {
+    "namespace": "a1-v2-gate",
+    "actor": "local",
+    "notes_filename": "MEMORY.md",
+    "max_recall_hits": 3
+  },
+  "gates": {
+    "accuracy": {
+      "arm2_ge_arm0_all_buckets": true,
+      "arm2_gt_arm0_relevant_fresh": true,
+      "arm2_ge_arm1_relevant_stale": true
+    },
+    "tokens": {
+      "max_relevant_input_token_ratio": 1.15,
+      "max_distractor_input_token_ratio": 1.05
+    },
+    "latency": {
+      "warm_baseline_ms": 4.9,
+      "warm_delta_budget_ms": 25.0,
+      "warm_p95_max_ms": 29.9,
+      "cold_first_recall_max_ms": 1000.0,
+      "corpus_size": 2000,
+      "warm_iterations": 25
+    }
+  }
+}

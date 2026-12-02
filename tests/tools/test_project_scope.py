@@ -172,3 +172,39 @@ def test_antigravity_hook_stop_capture(tmp_path):
     ])
     assert stop_event() == {}
 
+
+def test_launcher_shims_reconcile_capture_policy_and_avoid_heavy_imports(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    home = tmp_path / 'home'
+    home.mkdir(mode=0o700)
+    root = tmp_path / 'repo'
+    root.mkdir()
+    git(root, 'init', '-q')
+    root = root.resolve()
+    fake = tmp_path / 'fake-runtime'
+    fake.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
+    fake.chmod(0o755)
+
+    ag_launcher = repo_root / 'integrations' / 'antigravity-plugin' / 'scripts' / 'launcher.py'
+    for launcher_path in (ENTRY, ag_launcher):
+        env = {'HOME': str(home), 'PATH': os.environ['PATH']}
+        subprocess.run([sys.executable, '-I', str(launcher_path), 'enroll', str(root)],
+                       cwd=root, env=env, check=True, capture_output=True)
+        res = subprocess.run([sys.executable, '-I', str(launcher_path), 'claude-hooks', str(fake)],
+                             cwd=root, env=env, check=True, capture_output=True, text=True)
+        args = res.stdout.splitlines()
+        assert '--hook-project-root' in args
+        assert '--capture-policy' in args
+        assert args[args.index('--capture-policy') + 1] == 'autonomous'
+
+    probe = subprocess.run(
+        [
+            sys.executable, '-I', '-c',
+            'import sys; sys.path.insert(0, %r); import nexus_memory.project_scope, nexus_memory.launcher; '
+            'assert "mcp" not in sys.modules and "pydantic" not in sys.modules; print("OK")'
+            % str(repo_root / 'src'),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    assert probe.stdout.strip() == 'OK'
+
