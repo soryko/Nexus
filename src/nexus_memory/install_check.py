@@ -210,6 +210,22 @@ def _why(exc: BaseException, depth: int = 0) -> str:
     return f"{exc.__class__.__name__}: {msg}"[:200]
 
 
+def _git_capability() -> dict[str, object]:
+    """Probe local git version and ``--no-lazy-fetch`` support without disclosing paths."""
+    from nexus_memory.git.cli import GitCli
+
+    if not GitCli.available():
+        return {"available": False, "version": None, "lazy_fetch_supported": False}
+    cli = GitCli()
+    version = cli.git_version()
+    lazy_fetch = cli.supports_lazy_fetch()
+    return {
+        "available": version is not None,
+        "version": version,
+        "lazy_fetch_supported": lazy_fetch,
+    }
+
+
 def check(server: str, keep: bool = False) -> dict:
     ns, actor = "install-check", "local"
     key = f"install-check-{uuid.uuid4().hex[:12]}"
@@ -217,12 +233,21 @@ def check(server: str, keep: bool = False) -> dict:
     db = str(Path(tmp) / "nexus.sqlite3")
     steps: list[dict] = []
     ok = True
+    git_info = _git_capability()
 
     def step(name: str, passed: bool, detail: str) -> None:
         nonlocal ok
         ok = ok and passed
         steps.append({"step": name, "passed": passed, "detail": detail})
         print(f"  {'ok ' if passed else 'BAD'} {name:<34} {detail}")
+
+    git_detail = (
+        f"git {git_info['version']}, --no-lazy-fetch "
+        f"{'supported' if git_info['lazy_fetch_supported'] else 'unsupported'}"
+        if git_info["version"]
+        else "git unavailable"
+    )
+    step("git capability", True, git_detail)
 
     try:
         # 1-2. START and STORE, in one process.
@@ -297,7 +322,7 @@ def check(server: str, keep: bool = False) -> dict:
         else:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    return {"server": server, "passed": ok, "steps": steps,
+    return {"server": server, "passed": ok, "git": git_info, "steps": steps,
             "database": db if keep else "(removed)"}
 
 

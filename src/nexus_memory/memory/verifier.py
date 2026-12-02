@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from nexus_memory.domain.models import TreeEntry
@@ -21,3 +22,14 @@ class RepositoryVerifier(Protocol):
     def resolve_commit(self, spec: str) -> str | None: ...
     def check_entry_object(self, entry: TreeEntry) -> None: ...
     def tree_entries(self, commit_oid: str, path: str) -> tuple[TreeEntry, ...]: ...
+
+
+class BatchedHeadVerifier(Protocol):
+    """Optional advisory extension for checking multiple paths against HEAD in one call."""
+
+    def check_paths_at_head(
+        self,
+        paths: Sequence[str],
+        *,
+        timeout: float = 0.15,
+    ) -> tuple[str, dict[str, TreeEntry | None]] | None: ...
