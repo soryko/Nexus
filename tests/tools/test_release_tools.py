@@ -362,7 +362,7 @@ class TestThePrintedCommandsAreRunnable:
             f"the printed command failed in a shell (exit {proc.returncode}); "
             f"127 means it word-split on the spaces\n{command}\n"
             f"{proc.stdout[-1500:]}{proc.stderr[-1500:]}")
-        assert "PASS: 9/9 checks" in proc.stdout
+        assert "PASS: 10/10 checks" in proc.stdout
 
 
 class TestCheckerFailurePaths:

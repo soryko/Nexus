@@ -1,4 +1,5 @@
 """Compare recorded evidence against the bound worktree's pinned commit, never its files."""
+from dataclasses import replace
 import pytest
 
 from b2a_scenarios import SCOPE, bound
@@ -40,7 +41,13 @@ def test_committed_changes_only_and_no_mutation(target):
     git(repo, "commit", "-qm", "rename")
     assert check(svc, receipt) == HeadComparison("Missing at HEAD", head, git(repo, "rev-parse", "HEAD"))
     assert check(svc, current) == HeadComparison("Cannot check")
-    assert before == state()
+    after = state()
+    before_rev, *before_rest = before
+    after_rev, *after_rest = after
+    assert before_rev.staleness == "current"
+    assert after_rev.staleness == "missing"
+    assert replace(before_rev, staleness="unchecked") == replace(after_rev, staleness="unchecked")
+    assert before_rest == after_rest
     assert svc.record(MemoryInput("original", references=(ReferenceInput("file.txt"),)), "one") == receipt
 
 
