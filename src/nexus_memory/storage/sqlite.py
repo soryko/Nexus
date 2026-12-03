@@ -22,6 +22,7 @@ from nexus_memory.lexical import is_code_shaped as _is_code_shaped
 from nexus_memory.domain.errors import (
     CursorExpired,
     IdempotencyConflict,
+    InvalidInput,
     InvalidQuery,
     MemoryNotFound,
     NexusError,
@@ -40,6 +41,7 @@ from nexus_memory.domain.models import (
     MemoryPatch,
     MemoryView,
     PATCH_DIGEST_VERSION,
+    PurgeReport,
     RepositoryBinding,
     RevisionEntry,
     Scope,
@@ -681,10 +683,12 @@ class SQLiteRepository:
         pass
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self, *, secure_delete: bool = False) -> Iterator[sqlite3.Connection]:
         connection = None
         try:
             connection = self._connect()
+            if secure_delete:
+                connection.execute("PRAGMA secure_delete = ON")
             connection.execute("BEGIN IMMEDIATE")
             yield connection
             self._before_commit()
@@ -1116,6 +1120,143 @@ class SQLiteRepository:
             self._history_remove_memory(db, scope, memory_id)
             self._bump_generation(db)
             return receipt
+
+    def purge(
+        self,
+        scope: Scope,
+        *,
+        memory_id: str | None = None,
+        all_forgotten: bool = False,
+        vacuum: bool = True,
+    ) -> PurgeReport:
+        if (memory_id is not None) == all_forgotten:
+            raise InvalidInput("specify either memory_id or all_forgotten=True")
+
+        purged_memories = 0
+        purged_revisions = 0
+        purged_blobs = 0
+        purged_references = 0
+        purged_receipts = 0
+        purged_outbox = 0
+
+        with self._transaction(secure_delete=True) as db:
+            if memory_id is not None:
+                row = db.execute(
+                    "SELECT memory_id FROM memories WHERE namespace=? AND actor=? AND memory_id=?",
+                    (scope.namespace, scope.actor, memory_id),
+                ).fetchone()
+                if row is None:
+                    raise MemoryNotFound("memory not found")
+                target_ids = [row[0]]
+            else:
+                rows = db.execute(
+                    "SELECT memory_id FROM memories WHERE namespace=? AND actor=? AND tombstoned=1",
+                    (scope.namespace, scope.actor),
+                ).fetchall()
+                target_ids = [row[0] for row in rows]
+                if not target_ids:
+                    return PurgeReport(0, 0, 0, 0, 0, 0, vacuumed=False)
+
+            candidate_blob_ids: set[int] = set()
+            operation_ids: list[str] = []
+            chunk_size = 200
+            for start in range(0, len(target_ids), chunk_size):
+                chunk = target_ids[start : start + chunk_size]
+                placeholders = ",".join("?" * len(chunk))
+                blob_rows = db.execute(
+                    "SELECT DISTINCT blob_id FROM revisions WHERE namespace=? AND actor=? "
+                    f"AND memory_id IN ({placeholders})",
+                    (scope.namespace, scope.actor, *chunk),
+                ).fetchall()
+                candidate_blob_ids.update(int(r[0]) for r in blob_rows)
+                op_rows = db.execute(
+                    "SELECT operation_id FROM receipts WHERE namespace=? AND actor=? "
+                    f"AND memory_id IN ({placeholders})",
+                    (scope.namespace, scope.actor, *chunk),
+                ).fetchall()
+                operation_ids.extend(str(r[0]) for r in op_rows)
+
+            for mid in target_ids:
+                self._index_remove(db, scope, mid)
+                self._history_remove_memory(db, scope, mid)
+
+            for start in range(0, len(target_ids), chunk_size):
+                chunk = target_ids[start : start + chunk_size]
+                placeholders = ",".join("?" * len(chunk))
+                params = (scope.namespace, scope.actor, *chunk)
+                purged_references += db.execute(
+                    f"DELETE FROM revision_references WHERE namespace=? AND actor=? AND memory_id IN ({placeholders})",
+                    params,
+                ).rowcount
+                purged_revisions += db.execute(
+                    f"DELETE FROM revisions WHERE namespace=? AND actor=? AND memory_id IN ({placeholders})",
+                    params,
+                ).rowcount
+                purged_memories += db.execute(
+                    f"DELETE FROM memories WHERE namespace=? AND actor=? AND memory_id IN ({placeholders})",
+                    params,
+                ).rowcount
+                purged_receipts += db.execute(
+                    f"DELETE FROM receipts WHERE namespace=? AND actor=? AND memory_id IN ({placeholders})",
+                    params,
+                ).rowcount
+                purged_outbox += db.execute(
+                    f"DELETE FROM outbox WHERE namespace=? AND actor=? AND json_extract(payload, '$.memory_id') IN ({placeholders})",
+                    params,
+                ).rowcount
+
+            for start in range(0, len(operation_ids), chunk_size):
+                op_chunk = operation_ids[start : start + chunk_size]
+                placeholders = ",".join("?" * len(op_chunk))
+                purged_outbox += db.execute(
+                    f"DELETE FROM outbox WHERE namespace=? AND actor=? AND operation_id IN ({placeholders})",
+                    (scope.namespace, scope.actor, *op_chunk),
+                ).rowcount
+
+            for blob_id in sorted(candidate_blob_ids):
+                purged_blobs += db.execute(
+                    "DELETE FROM blobs WHERE id=? "
+                    "AND NOT EXISTS (SELECT 1 FROM revisions WHERE blob_id=?) "
+                    "AND NOT EXISTS (SELECT 1 FROM head_index WHERE blob_id=?)",
+                    (blob_id, blob_id, blob_id),
+                ).rowcount
+
+            db.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM head_tags)")
+
+            existing_fts = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('head_fts', 'head_fts_stem', 'head_fts_prose', 'revision_fts')"
+                ).fetchall()
+            }
+            for table in ("head_fts", "head_fts_stem", "head_fts_prose", "revision_fts"):
+                if table in existing_fts:
+                    db.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
+
+            self._bump_generation(db)
+
+        did_vacuum = False
+        if vacuum and purged_memories > 0:
+            try:
+                with closing(self._connect()) as db:
+                    db.execute("PRAGMA secure_delete = ON")
+                    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    db.execute("VACUUM")
+                    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                did_vacuum = True
+            except sqlite3.Error as error:
+                raise StorageIntegrityError("storage operation failed") from error
+
+        return PurgeReport(
+            purged_memories=purged_memories,
+            purged_revisions=purged_revisions,
+            purged_blobs=purged_blobs,
+            purged_references=purged_references,
+            purged_receipts=purged_receipts,
+            purged_outbox=purged_outbox,
+            vacuumed=did_vacuum,
+        )
 
     def get(self, scope: Scope, memory_id: str, revision_id: str | None = None) -> MemoryView:
         db = None

@@ -31,6 +31,7 @@ from nexus_memory.domain.models import (
     MemoryInput,
     MemoryPatch,
     MemoryView,
+    PurgeReport,
     ReferenceInput,
     RepositoryBinding,
     Scope,
@@ -43,6 +44,7 @@ from nexus_memory.domain.models import (
     VerifiedReference,
     WriteReceipt,
 )
+from nexus_memory.secrets import assert_no_secrets
 from nexus_memory.storage.repository import MemoryRepository
 
 from .verifier import RepositoryVerifier
@@ -54,11 +56,12 @@ class MemoryService:
     PATCH_DIGEST_VERSION = PATCH_DIGEST_VERSION
 
     def __init__(self, repository: MemoryRepository, scope: Scope, binding: RepositoryBinding | None = None,
-                 verifier: RepositoryVerifier | None = None) -> None:
+                 verifier: RepositoryVerifier | None = None, *, secret_scan: bool = True) -> None:
         self.repository = repository
         self.scope = scope
         self.binding = binding
         self.verifier = verifier
+        self.secret_scan = secret_scan
 
     @staticmethod
     def _key(key: str) -> str:
@@ -238,7 +241,33 @@ class MemoryService:
             return digest, version, (), receipt
         return digest, version, self._verify(item.references), None
 
+    def _check_secrets_input(self, item: MemoryInput) -> None:
+        if not self.secret_scan:
+            return
+        assert_no_secrets({
+            "content": item.content,
+            "source_uri": item.source_uri,
+            "snapshot": item.snapshot,
+            "tags": item.tags,
+        })
+
+    def _check_secrets_patch(self, patch: MemoryPatch) -> None:
+        if not self.secret_scan:
+            return
+        fields: dict[str, str | tuple[str, ...] | None] = {}
+        if patch.content is not UNSET:
+            fields["content"] = patch.content  # type: ignore[assignment]
+        if patch.source_uri is not UNSET:
+            fields["source_uri"] = patch.source_uri  # type: ignore[assignment]
+        if patch.snapshot is not UNSET:
+            fields["snapshot"] = patch.snapshot  # type: ignore[assignment]
+        if patch.tags is not UNSET:
+            fields["tags"] = patch.tags  # type: ignore[assignment]
+        if fields:
+            assert_no_secrets(fields)
+
     def record(self, input: MemoryInput, idempotency_key: str) -> WriteReceipt:
+        self._check_secrets_input(input)
         key = self._key(idempotency_key)
         digest, version, verified, replay = self._prepare("record", None, None, input, key)
         if replay is not None:
@@ -246,6 +275,7 @@ class MemoryService:
         return self.repository.record(self.scope, input, key, digest, verified, version)
 
     def revise(self, memory_id: str, expected_revision_id: str, input: MemoryInput, idempotency_key: str) -> WriteReceipt:
+        self._check_secrets_input(input)
         key = self._key(idempotency_key)
         memory_id = self._identifier(memory_id, "memory_id")
         expected_revision_id = self._identifier(expected_revision_id, "expected_revision_id")
@@ -264,6 +294,7 @@ class MemoryService:
         """Revise only the fields supplied in ``patch``, preserving G1 replay and G2 lock isolation."""
         if not isinstance(patch, MemoryPatch):
             raise InvalidInput("patch must be a MemoryPatch")
+        self._check_secrets_patch(patch)
         key = self._key(idempotency_key)
         memory_id = self._identifier(memory_id, "memory_id")
         expected_revision_id = self._identifier(expected_revision_id, "expected_revision_id")
@@ -283,6 +314,20 @@ class MemoryService:
         memory_id = self._identifier(memory_id, "memory_id")
         expected_revision_id = self._identifier(expected_revision_id, "expected_revision_id")
         return self.repository.forget(self.scope, memory_id, expected_revision_id, key, self._digest("forget", memory_id, expected_revision_id, None))
+
+    def purge(
+        self,
+        *,
+        memory_id: str | None = None,
+        all_forgotten: bool = False,
+        vacuum: bool = True,
+    ) -> PurgeReport:
+        """Owner-only physical erasure of a memory or all tombstoned memories."""
+        if (memory_id is not None) == all_forgotten:
+            raise InvalidInput("specify either memory_id or all_forgotten=True")
+        if memory_id is not None:
+            memory_id = self._identifier(memory_id, "memory_id")
+        return self.repository.purge(self.scope, memory_id=memory_id, all_forgotten=all_forgotten, vacuum=vacuum)
 
     def assess_staleness(self, references: tuple[VerifiedReference, ...]) -> StalenessStatus:
         """Advisory check of recorded references against bound-repo HEAD; fails open to ``unchecked``."""

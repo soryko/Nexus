@@ -72,3 +72,7 @@ class UnsupportedReferenceType(NexusError):
 
 class InvalidReference(NexusError):
     code = "invalid_reference"
+
+
+class SecretDetected(NexusError):
+    code = "secret_detected"

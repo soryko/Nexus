@@ -526,3 +526,14 @@ class HistoryPage:
     memory_id: str
     entries: tuple[RevisionEntry, ...]
     cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PurgeReport:
+    purged_memories: int
+    purged_revisions: int
+    purged_blobs: int
+    purged_references: int
+    purged_receipts: int
+    purged_outbox: int
+    vacuumed: bool

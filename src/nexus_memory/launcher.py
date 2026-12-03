@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,7 +14,11 @@ if __name__ == '__main__' and __package__ is None:
     if _src_dir not in sys.path:
         sys.path.insert(0, _src_dir)
 
+from nexus_memory.domain.errors import NexusError
+from nexus_memory.domain.models import Scope
+from nexus_memory.memory import MemoryService
 from nexus_memory.project_scope import ScopeError, enroll, host_project, recover, resolve
+from nexus_memory.storage import SQLiteRepository
 
 
 def capture_policy() -> str:
@@ -55,6 +61,55 @@ def run_atlas(checkout: Path, open_browser: bool) -> int:
     return 0
 
 
+def run_purge(args: argparse.Namespace) -> int:
+    """Physically erase one memory or all tombstoned memories from an owner store."""
+    if args.checkout is not None:
+        if args.db is not None or args.namespace is not None:
+            print('Nexus purge: do not combine checkout with --db or --namespace.', file=sys.stderr)
+            return 2
+        if not args.checkout.is_absolute():
+            print('Nexus purge: checkout path must be absolute.', file=sys.stderr)
+            return 2
+        try:
+            project = resolve(args.checkout)
+        except (ScopeError, OSError, subprocess.SubprocessError) as error:
+            print(f'Nexus purge failed: {error}', file=sys.stderr)
+            return 1
+        db_path = project.database
+        namespace = project.id
+    else:
+        if args.db is None or not args.namespace:
+            print('Nexus purge: provide either <checkout> or both --db and --namespace.', file=sys.stderr)
+            return 2
+        db_path = args.db
+        namespace = args.namespace
+
+    if not db_path.exists():
+        print('Nexus purge failed: database file does not exist.', file=sys.stderr)
+        return 1
+
+    try:
+        store = SQLiteRepository(db_path)
+        service = MemoryService(store, Scope(namespace, args.actor))
+        report = service.purge(
+            memory_id=args.memory_id,
+            all_forgotten=args.all_forgotten,
+            vacuum=not args.no_vacuum,
+        )
+    except (NexusError, OSError) as error:
+        print(f'Nexus purge failed: {error}', file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(asdict(report)))
+    else:
+        print(
+            f'Purged {report.purged_memories} memories, {report.purged_revisions} revisions, '
+            f'{report.purged_blobs} blobs (vacuumed={report.vacuumed}).'
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None, *, script_dir: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -65,6 +120,16 @@ def main(argv: list[str] | None = None, *, script_dir: Path | None = None) -> in
     atlas = commands.add_parser('atlas', help='open the read-only Memory Atlas viewer for an enrolled checkout')
     atlas.add_argument('checkout', type=Path)
     atlas.add_argument('--no-browser', action='store_true')
+    purge_cmd = commands.add_parser('purge', help='physically erase a memory or all forgotten memories from disk')
+    purge_cmd.add_argument('checkout', nargs='?', type=Path, default=None)
+    purge_cmd.add_argument('--db', type=Path, default=None)
+    purge_cmd.add_argument('--namespace', default=None)
+    purge_cmd.add_argument('--actor', default='local')
+    purge_target = purge_cmd.add_mutually_exclusive_group(required=True)
+    purge_target.add_argument('--memory-id', default=None)
+    purge_target.add_argument('--all-forgotten', action='store_true')
+    purge_cmd.add_argument('--no-vacuum', action='store_true')
+    purge_cmd.add_argument('--json', action='store_true')
     for name in ('codex', 'claude', 'claude-hooks', 'antigravity'):
         host = commands.add_parser(name)
         host.add_argument('runtime', type=Path)
@@ -80,6 +145,8 @@ def main(argv: list[str] | None = None, *, script_dir: Path | None = None) -> in
             return 0
         if args.command == 'atlas':
             return run_atlas(args.checkout, not args.no_browser)
+        if args.command == 'purge':
+            return run_purge(args)
         if not args.runtime.is_absolute():
             raise ScopeError('runtime path must be absolute')
         plugin = Path.home().resolve(strict=True) / '.gemini/config/plugins/nexus-memory'

@@ -14,6 +14,7 @@ from nexus_memory.domain.models import (
     MemoryPatch,
     MemoryView,
     PATCH_DIGEST_VERSION,
+    PurgeReport,
     RepositoryBinding,
     Scope,
     SearchPage,
@@ -54,6 +55,14 @@ class MemoryRepository(Protocol):
     def revise_patch(self, scope: Scope, memory_id: str, expected_revision_id: str, patch: MemoryPatch, key: str, digest: str,
                      references: tuple[VerifiedReference, ...] = (), digest_version: int = PATCH_DIGEST_VERSION) -> WriteReceipt: ...
     def forget(self, scope: Scope, memory_id: str, expected_revision_id: str, key: str, digest: str) -> WriteReceipt: ...
+    def purge(
+        self,
+        scope: Scope,
+        *,
+        memory_id: str | None = None,
+        all_forgotten: bool = False,
+        vacuum: bool = True,
+    ) -> PurgeReport: ...
     def receipt(self, scope: Scope, key: str, digest: str) -> WriteReceipt | None: ...
     def get(self, scope: Scope, memory_id: str, revision_id: str | None = None) -> MemoryView: ...
     def search(self, scope: Scope, query: SearchQuery, repository_id: str | None = None) -> SearchPage: ...
