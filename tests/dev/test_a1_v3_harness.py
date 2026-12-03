@@ -37,8 +37,10 @@ def test_a1_v3_corpus_and_tasks_meet_rigor_requirements() -> None:
 
     corpus_vocab: set[str] = set()
     source_repo = Path(cfg["source_repo"])
+    has_source_repo = source_repo.is_dir()
     for mem in corpus:
-        assert (source_repo / mem["cited_path"]).is_file(), f"missing click file: {mem['cited_path']}"
+        if has_source_repo:
+            assert (source_repo / mem["cited_path"]).is_file(), f"missing click file: {mem['cited_path']}"
         corpus_vocab |= _words(mem["content"])
 
     for task in tasks:
@@ -56,6 +58,9 @@ def test_a1_v3_corpus_and_tasks_meet_rigor_requirements() -> None:
 
 def test_all_12_behavioral_graders_fail_on_untouched_click_worktree(tmp_path: Path) -> None:
     cfg = v3.load_config()
+    source_repo = Path(cfg["source_repo"])
+    if not source_repo.is_dir():
+        pytest.skip(f"local pallets/click fixture not present: {source_repo}")
     corpus = v3.load_corpus()
     tasks = v3.load_tasks()
 
@@ -72,6 +77,9 @@ def test_all_12_behavioral_graders_fail_on_untouched_click_worktree(tmp_path: Pa
 
 
 def test_a1_v3_cli_dry_run_end_to_end(tmp_path: Path) -> None:
+    source_repo = Path(v3.load_config()["source_repo"])
+    if not source_repo.is_dir():
+        pytest.skip(f"local pallets/click fixture not present: {source_repo}")
     out_file = tmp_path / "v3-dry-run.json"
     proc = subprocess.run(
         [

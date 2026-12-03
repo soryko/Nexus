@@ -19,7 +19,7 @@ def test_wheel_and_sdist_contain_runtime_assets_and_entry_points(tmp_path: Path)
 
     dist_dir = tmp_path / "dist"
     subprocess.run(
-        [uv, "build", "--offline", "--out-dir", str(dist_dir), str(ROOT)],
+        [uv, "build", "--out-dir", str(dist_dir), str(ROOT)],
         check=True,
         capture_output=True,
         text=True,
@@ -68,7 +68,7 @@ def test_wheel_and_sdist_contain_runtime_assets_and_entry_points(tmp_path: Path)
     clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
     check_res = subprocess.run(
-        [uvx, "--offline", "--python", sys.executable, "--from", str(wheel), "nexus-memory-check"],
+        [uvx, "--python", sys.executable, "--from", str(wheel), "nexus-memory-check"],
         cwd=run_cwd,
         env=clean_env,
         capture_output=True,
@@ -78,7 +78,7 @@ def test_wheel_and_sdist_contain_runtime_assets_and_entry_points(tmp_path: Path)
     assert check_res.returncode == 0, check_res.stdout + check_res.stderr
 
     ctl_res = subprocess.run(
-        [uvx, "--offline", "--python", sys.executable, "--from", str(wheel), "nexus-memory-ctl", "purge", "--help"],
+        [uvx, "--python", sys.executable, "--from", str(wheel), "nexus-memory-ctl", "purge", "--help"],
         cwd=run_cwd,
         env=clean_env,
         capture_output=True,
