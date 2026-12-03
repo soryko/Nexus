@@ -239,8 +239,8 @@ class Driver:
         data = json.loads(report.read_text())
         if not data.get("passed"):
             raise Failed(f"the lifecycle check failed after removal:\n{proc.stdout[-2000:]}")
-        if len(data.get("steps", [])) != 9:
-            raise Failed(f"expected 9 checks, the report has {len(data.get('steps', []))}; "
+        if len(data.get("steps", [])) != 10:
+            raise Failed(f"expected 10 checks, the report has {len(data.get('steps', []))}; "
                          f"a shortened check is not a passing one")
         self.step("lifecycle after removal",
                   f"{len(data['steps'])}/{len(data['steps'])} checks, new database")
@@ -294,7 +294,7 @@ class Driver:
         db.parent.mkdir(parents=True)
         self.run([self.bin / "nexus-memory-check", "--json",
                   self.artifacts / "install-check-before.json"])
-        self.step("lifecycle before removal", "9/9, establishes the baseline")
+        self.step("lifecycle before removal", "10/10, establishes the baseline")
         seeded = self.seed(db)
         self.remove_source()
         lifecycle = self.lifecycle()
@@ -345,7 +345,7 @@ class Driver:
             raise Failed(f"the editable control failed BEFORE removal (exit "
                          f"{before.returncode}); it cannot demonstrate anything about "
                          f"removal:\n{before.stdout[-2000:]}")
-        self.step("editable control passes with source", "9/9 while the checkout exists")
+        self.step("editable control passes with source", "10/10 while the checkout exists")
 
         self.remove_source()
         after = self.run([checker, "--json", self.artifacts / "control-after.json"],
