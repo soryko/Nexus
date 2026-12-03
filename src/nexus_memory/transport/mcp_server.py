@@ -289,8 +289,9 @@ def _safe_error_text(text: str) -> bool:
 
 
 class SafeToolValidation:
-    def __init__(self) -> None:
+    def __init__(self, *, omit_output_schema: bool = False) -> None:
         self.server: MCPServer | None = None
+        self.omit_output_schema = omit_output_schema
 
     def bind(self, server: MCPServer) -> None:
         self.server = server
@@ -321,13 +322,17 @@ class SafeToolValidation:
                                 tool["inputSchema"] = compacted
                             else:
                                 tool["input_schema"] = compacted
-                        out_schema = tool.get("outputSchema") or tool.get("output_schema")
-                        if isinstance(out_schema, dict):
-                            compacted_out = _compact_schema(out_schema)
-                            if "outputSchema" in tool:
-                                tool["outputSchema"] = compacted_out
-                            else:
-                                tool["output_schema"] = compacted_out
+                        if self.omit_output_schema:
+                            tool.pop("outputSchema", None)
+                            tool.pop("output_schema", None)
+                        else:
+                            out_schema = tool.get("outputSchema") or tool.get("output_schema")
+                            if isinstance(out_schema, dict):
+                                compacted_out = _compact_schema(out_schema)
+                                if "outputSchema" in tool:
+                                    tool["outputSchema"] = compacted_out
+                                else:
+                                    tool["output_schema"] = compacted_out
                 return result
             if isinstance(result, BaseModel) and hasattr(result, "tools"):
                 tools = []
@@ -335,9 +340,12 @@ class SafeToolValidation:
                     schema = _compact_schema(dict(tool.input_schema))
                     schema["additionalProperties"] = False
                     updates: dict[str, Any] = {"input_schema": schema}
-                    raw_out = getattr(tool, "output_schema", None)
-                    if isinstance(raw_out, dict):
-                        updates["output_schema"] = _compact_schema(dict(raw_out))
+                    if self.omit_output_schema:
+                        updates["output_schema"] = None
+                    else:
+                        raw_out = getattr(tool, "output_schema", None)
+                        if isinstance(raw_out, dict):
+                            updates["output_schema"] = _compact_schema(dict(raw_out))
                     tools.append(tool.model_copy(update=updates))
                 return result.model_copy(update={"tools": tools})
             return result
@@ -426,7 +434,7 @@ def create_server(
     card_meta = INLINE_CARD_META if enable_mcp_apps else None
     policy = capture_policy if instructions else _OFF
     treatment = policy.metadata()
-    validation = SafeToolValidation()
+    validation = SafeToolValidation(omit_output_schema=(tool_profile == "lean"))
     # Usage and activity logging sit outside validation, recording sanitized results and errors.
     middleware: list[Any] = []
     if usage is not None:

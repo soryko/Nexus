@@ -60,9 +60,9 @@ _MIN_MAX_IDF = 1.0
 _MIN_SINGLE_IDF = 1.5
 _SINGLE_TERM_DF_RATIO = 0.05
 _SINGLE_TERM_DF_FLOOR = 3
-_STRONG_PROSE_MIN_TERMS = 3
+_STRONG_PROSE_MIN_TERMS = 4
 _STRONG_PROSE_MIN_BM25 = 4.0
-_STRONG_PROSE_MIN_IDF_SUM = 6.0
+_STRONG_PROSE_IDF_MULTIPLIER = 2.9
 _TAIL_PRUNE_RATIO = 0.5
 _MAX_QUERY_TERMS = 48
 _MAX_QUERY_BYTES = 1024
@@ -345,9 +345,10 @@ def recall_shortlist(
             if len(matched_prose) >= _STRONG_PROSE_MIN_TERMS:
                 bm25_mag = abs(hit.lexical_rank) if hit.lexical_rank is not None else None
                 prose_idfs = [_idf(fallback_df.get(term, 0), effective_n) for term in matched_prose]
+                min_idf_sum = _STRONG_PROSE_IDF_MULTIPLIER * _idf(1, effective_n)
                 if (
                     (bm25_mag is None or bm25_mag >= _STRONG_PROSE_MIN_BM25)
-                    and sum(prose_idfs) >= _STRONG_PROSE_MIN_IDF_SUM
+                    and sum(prose_idfs) >= min_idf_sum
                 ):
                     admitted.append((hit, False))
             continue

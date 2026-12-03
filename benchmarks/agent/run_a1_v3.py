@@ -575,7 +575,7 @@ from click.testing import CliRunner, format_invocation_summary
 def hi():
     click.echo("ok")
 res = CliRunner().invoke(hi)
-assert format_invocation_summary(res) == f"exit={res.exit_code} bytes={len(res.output_bytes)}"
+assert format_invocation_summary(res) == f"exit={res.exit_code} bytes={len(res.stdout_bytes)}"
 """,
 }
 

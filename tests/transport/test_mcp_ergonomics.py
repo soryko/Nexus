@@ -643,6 +643,9 @@ def test_lean_tool_profile_exposes_core_four_tools_and_works_end_to_end(tmp_path
         async with Client(srv) as client:
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == {"search", "get", "record", "revise"}
+            assert all(tool.output_schema is None for tool in tools)
+            wire_total = sum(len(json.dumps(tool.model_dump())) for tool in tools)
+            assert wire_total <= 7500, f"lean wire schema too large: {wire_total}"
 
             rec = await client.call_tool("record", {"content": "lean profile fact", "tags": ["lean"]})
             assert not rec.is_error
