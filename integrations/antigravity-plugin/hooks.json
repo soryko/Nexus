@@ -4,14 +4,14 @@
       {
         "type": "command",
         "command": "node ./scripts/hook.mjs start",
-        "timeout": 5
+        "timeout": 4
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
         "command": "node ./scripts/hook.mjs recall",
-        "timeout": 5
+        "timeout": 4
       }
     ],
     "PreToolUse": [
@@ -21,7 +21,7 @@
           {
             "type": "command",
             "command": "node ./scripts/hook.mjs pre-tool",
-            "timeout": 5
+            "timeout": 4
           }
         ]
       }
@@ -33,7 +33,7 @@
           {
             "type": "command",
             "command": "node ./scripts/hook.mjs post-tool",
-            "timeout": 5
+            "timeout": 4
           }
         ]
       }
@@ -42,7 +42,7 @@
       {
         "type": "command",
         "command": "node ./scripts/hook.mjs stop",
-        "timeout": 5
+        "timeout": 4
       }
     ]
   }

@@ -11,7 +11,7 @@
     "UserPromptSubmit": [
       {
         "hooks": [
-          {"type": "mcp_tool", "server": "nexus-memory", "tool": "nexus_recall", "timeout": 2,
+          {"type": "mcp_tool", "server": "nexus-memory", "tool": "nexus_recall", "timeout": 4,
            "input": {"session_id": "${session_id}", "cwd": "${cwd}", "prompt": "${prompt}"}}
         ]
       }
@@ -19,7 +19,7 @@
     "Stop": [
       {
         "hooks": [
-          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/stop.py\"", "timeout": 5}
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/stop.py\"", "timeout": 4}
         ]
       }
     ],
@@ -28,7 +28,8 @@
         "matcher": "mcp__nexus-memory__.*",
         "hooks": [
           {"type": "mcp_tool", "server": "nexus-memory", "tool": "nexus_pre_tool", "timeout": 2,
-           "input": {"session_id": "${session_id}", "cwd": "${cwd}", "tool_name": "${tool_name}", "tool_input": "${tool_input}"}}
+           "input": {"session_id": "${session_id}", "cwd": "${cwd}", "tool_name": "${tool_name}", "tool_input": "${tool_input}"}},
+          {"type": "command", "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/subagent_guard.py\"", "timeout": 2}
         ]
       }
     ]

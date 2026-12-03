@@ -223,6 +223,18 @@ def _fts_phrase(term: str) -> str | None:
 
 def _corpus_stats(service: MemoryService, terms: Sequence[str]) -> tuple[int | None, dict[str, int]]:
     """Read corpus size and term document frequencies from SQLite if available."""
+    query_terms: list[tuple[str, str]] = []
+    for term in dict.fromkeys(terms):
+        phrase = _fts_phrase(term)
+        if phrase is not None:
+            query_terms.append((term, phrase))
+
+    # A service that may not read the store file directly (v2's FencedSearch, whose every read goes
+    # through the catalog's fence) supplies the same statistics itself.
+    fenced = getattr(service, "corpus_stats", None)
+    if callable(fenced):
+        return fenced(query_terms)
+
     repo = getattr(service, "repository", None)
     db_path = getattr(repo, "path", None)
     if not isinstance(db_path, (str, Path)):
@@ -230,12 +242,6 @@ def _corpus_stats(service: MemoryService, terms: Sequence[str]) -> tuple[int | N
     path_str = str(db_path)
     if not path_str or path_str == ":memory:" or not Path(path_str).exists():
         return None, {}
-
-    query_terms: list[tuple[str, str]] = []
-    for term in dict.fromkeys(terms):
-        phrase = _fts_phrase(term)
-        if phrase is not None:
-            query_terms.append((term, phrase))
 
     uri = "file:" + quote(os.path.abspath(path_str), safe="/") + "?mode=ro"
     conn: sqlite3.Connection | None = None

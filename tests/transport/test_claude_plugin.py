@@ -27,20 +27,24 @@ def test_manifest_names_the_plugin_and_bundles_no_server() -> None:
 def test_hook_wiring_events_tools_inputs_and_timeouts() -> None:
     config = hooks()
     assert set(config) == {"SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"}
-    # Per-prompt and per-tool hooks stay fast; the Stop check may run git and gets a little more.
-    every = [h for event, groups in config.items() if event != "Stop" for group in groups for h in group["hooks"]]
-    assert all(h["timeout"] <= 2 for h in every)
+    # No hook may exceed the plan's 4 s recall ceiling. Recall gets all of it; Stop runs git and
+    # gets the same; the per-session and per-tool hooks stay at 2 s.
+    every = [h for groups in config.values() for group in groups for h in group["hooks"]]
+    assert all(h["timeout"] <= 4 for h in every)
     stop, = config["Stop"][0]["hooks"]
-    assert stop["type"] == "command" and stop["timeout"] <= 5 and "stop.py" in stop["command"]
+    assert stop["type"] == "command" and "stop.py" in stop["command"]
     start, = config["SessionStart"][0]["hooks"]
-    assert start["type"] == "command"  # mcp_tool is unavailable at SessionStart (observed, 2.1.316)
+    assert start["type"] == "command" and start["timeout"] <= 2  # mcp_tool is unavailable at SessionStart (observed, 2.1.316)
     recall, = config["UserPromptSubmit"][0]["hooks"]
-    assert (recall["type"], recall["server"], recall["tool"]) == ("mcp_tool", "nexus-memory", "nexus_recall")
+    assert (recall["type"], recall["server"], recall["tool"], recall["timeout"]) == ("mcp_tool", "nexus-memory", "nexus_recall", 4)
     assert set(recall["input"]) == {"session_id", "cwd", "prompt"}
-    pre, = config["PreToolUse"][0]["hooks"]
+    pre, guard = config["PreToolUse"][0]["hooks"]
     assert (pre["type"], pre["server"], pre["tool"]) == ("mcp_tool", "nexus-memory", "nexus_pre_tool")
     # Only listed inputs arrive; the engine denies without session_id and cwd.
     assert set(pre["input"]) == {"session_id", "cwd", "tool_name", "tool_input"}
+    # The subagent guard is a command hook: it needs the whole input, where agent_id may be absent.
+    assert guard["type"] == "command" and "subagent_guard.py" in guard["command"]
+    assert pre["timeout"] <= 2 and guard["timeout"] <= 2
     assert config["PreToolUse"][0]["matcher"] == "mcp__nexus-memory__.*"
 
 
@@ -125,3 +129,48 @@ def test_skill_and_command_carry_the_policy_and_cannot_enrol() -> None:
     command = (PLUGIN / "commands" / "status.md").read_text()
     assert "allowed-tools: Bash(python3 -I:*)" in command
     assert "mcp__" not in command and "launcher" not in command
+
+
+def test_project_and_enrollment_refuse_a_declared_dir_in_another_checkout(tmp_path: Path, monkeypatch) -> None:
+    # The Stop hook saves into scope.project(cwd), so it must apply the same CLAUDE_PROJECT_DIR
+    # corroboration as enrollment(): a declared directory in another checkout disables both.
+    import importlib.util
+    import types
+    from types import SimpleNamespace
+
+    fake = types.ModuleType("project_scope")
+
+    class ScopeError(ValueError):
+        pass
+
+    def resolve(workspace):
+        parts = Path(workspace).parts
+        if len(parts) < 3 or parts[1] != "repos":
+            raise ScopeError("not enrolled")
+        return SimpleNamespace(checkout=Path(*parts[:3]))
+
+    fake.ScopeError, fake.resolve = ScopeError, resolve
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "project_scope.py").write_text("# placeholder: the module comes from sys.modules\n")
+    monkeypatch.setitem(sys.modules, "project_scope", fake)
+    monkeypatch.setenv("NEXUS_SCOPE_BIN", str(bin_dir))
+    monkeypatch.delenv("NEXUS_SCOPE_HOME", raising=False)
+    spec = importlib.util.spec_from_file_location("nexus_claude_scope_under_test", PLUGIN / "hooks" / "scope.py")
+    scope = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scope)
+
+    cwd = "/repos/a/src"
+    for declared in (None, "/repos/a", "/repos/a/src"):
+        if declared is None:
+            monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+        else:
+            monkeypatch.setenv("CLAUDE_PROJECT_DIR", declared)
+        assert scope.project(cwd).checkout == Path("/repos/a"), declared
+        assert scope.enrollment(cwd) == "enrolled", declared
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/repos/b")
+    assert scope.project(cwd) is None
+    assert scope.enrollment(cwd) == "not-enrolled"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/elsewhere")  # declared dir resolves nowhere
+    assert scope.project(cwd) is None
+    assert scope.enrollment(cwd) == "not-enrolled"

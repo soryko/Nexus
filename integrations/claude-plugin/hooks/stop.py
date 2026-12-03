@@ -8,8 +8,10 @@ turn edited files, ran a command while the checkout has changes, or the prompt s
 
 It stays quiet when the turn already wrote to Nexus or said NO_MEMORY, when Claude Code reports
 the stop is already a hook-driven continuation (`stop_hook_active`), and beyond one nudge per
-prompt and three per session. It reads the transcript tail and `git status`; it never reads or
-writes memory itself, and never enrols anything.
+prompt and three per session. A catalog repo is nudged only in maintain mode: in recall-only
+mode, or when its mode cannot be read, the grant refuses writes, so there is nothing to ask. It
+reads the transcript tail, `git status` and the catalog's mode row; it never reads or writes
+memory itself, and never enrols anything.
 """
 import fcntl
 import json
@@ -21,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from scope import capture_policy, project  # noqa: E402
+from scope import capture_policy, ceiling, project  # noqa: E402
 
 DECISION_PATTERNS = re.compile(
     r"\b(remember\s+this|architectur(al|e)\s+decision|we\s+decided|from\s+now\s+on|"
@@ -142,6 +144,13 @@ def claim_nudge(state_path, session_id, turn_id):
     return True
 
 
+def nudge_state(scoped, repo_mode):
+    """Beside the project's store; for a catalog repo, beside the catalog, one file per repo."""
+    if repo_mode == "legacy":
+        return Path(scoped.database).with_suffix(".claude_stop_nudge.json")
+    return Path(scoped.catalog).with_name(f"claude_stop_nudge-{scoped.id}.json")
+
+
 def decide(event):
     if capture_policy() != "autonomous" or not isinstance(event, dict) or event.get("stop_hook_active"):
         return None
@@ -161,10 +170,13 @@ def decide(event):
     scoped = project(event.get("cwd"))
     if scoped is None:
         return None
+    repo_mode = ceiling(scoped)
+    if repo_mode not in ("legacy", "maintain"):
+        return None
     sha, changed = git_evidence(scoped.checkout)
     if not (edited or stated or changed):
         return None
-    if not claim_nudge(Path(scoped.database).with_suffix(".claude_stop_nudge.json"), session_id, turn["turn_id"]):
+    if not claim_nudge(nudge_state(scoped, repo_mode), session_id, turn["turn_id"]):
         return None
     evidence = ", ".join(part for part in (f"HEAD={sha}" if sha else "",
                                            f"changed_files={changed}{'+' if changed >= 5 else ''}" if changed else "") if part)
