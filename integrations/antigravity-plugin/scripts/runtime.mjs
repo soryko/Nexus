@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 export const MIN_PYTHON = [3, 12, 0];
 export const MIN_SQLITE = [3, 51, 3];
 export const TARGET_VERSION = '0.2.0';
+export const UV_MANAGED_PYTHON = '3.13.14';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_PLUGIN_ROOT = resolve(__dirname, '..');
@@ -186,6 +187,9 @@ function listOwnerVenvPythons(env) {
 }
 
 function candidateBasePythons(env) {
+  if (env.NEXUS_SKIP_SYSTEM_PYTHONS === '1') {
+    return [];
+  }
   const raw = [];
   if (process.platform === 'darwin') {
     raw.push(
@@ -272,18 +276,23 @@ function tryReadCachedStamp(pluginData) {
   return probed.ok ? probed : null;
 }
 
-function findInstallSource(pluginRoot, env) {
+export function findInstallSource(pluginRoot, env = process.env) {
   if (env.NEXUS_INSTALL_SOURCE && existsSync(env.NEXUS_INSTALL_SOURCE)) {
-    return env.NEXUS_INSTALL_SOURCE;
+    return { spec: env.NEXUS_INSTALL_SOURCE, local: true };
   }
   const wheelsDir = join(pluginRoot, 'wheels');
   if (existsSync(wheelsDir)) {
     const whl = readdirSync(wheelsDir).find((f) => f.endsWith('.whl'));
-    if (whl) return join(wheelsDir, whl);
+    if (whl) return { spec: join(wheelsDir, whl), local: true };
   }
-  const devRepo = resolve(pluginRoot, '..', '..');
-  if (existsSync(join(devRepo, 'pyproject.toml')) && existsSync(join(devRepo, 'src', 'nexus_memory'))) {
-    return devRepo;
+  if (env.NEXUS_SKIP_DEV_REPO !== '1') {
+    const devRepo = resolve(pluginRoot, '..', '..');
+    if (existsSync(join(devRepo, 'pyproject.toml')) && existsSync(join(devRepo, 'src', 'nexus_memory'))) {
+      return { spec: devRepo, local: true };
+    }
+  }
+  if (env.NEXUS_OFFLINE !== '1') {
+    return { spec: env.NEXUS_PACKAGE_SPEC || `nexus-memory==${TARGET_VERSION}`, local: false };
   }
   return null;
 }
@@ -295,20 +304,27 @@ function tryBootstrapVenv({ basePython, pluginRoot, pluginData, env }) {
   }
   const installSource = findInstallSource(pluginRoot, env);
   if (!installSource) {
-    return { attempted: false, reason: 'no packaged wheel or local nexus-memory source found' };
+    return { attempted: false, reason: 'no packaged wheel, local nexus-memory source, or PyPI access available' };
   }
   const venvDir = join(pluginData, 'venvs', TARGET_VERSION);
   mkdirSync(dirname(venvDir), { recursive: true, mode: 0o700 });
   const venvEnv = { ...env };
   delete venvEnv.UV_PYTHON;
+  const managedPython = env.NEXUS_UV_PYTHON || UV_MANAGED_PYTHON;
+  const venvArgs = basePython
+    ? ['venv', '--allow-existing', '--python', basePython, venvDir]
+    : ['venv', '--allow-existing', '--managed-python', '--python', managedPython, venvDir];
+  const pipArgs = installSource.local
+    ? ['pip', 'install', '--python', venvPythonPath(venvDir), '--no-cache', installSource.spec]
+    : ['pip', 'install', '--python', venvPythonPath(venvDir), installSource.spec];
   try {
-    execFileSync(uv, ['venv', '--allow-existing', '--python', basePython, venvDir], {
+    execFileSync(uv, venvArgs, {
       stdio: 'pipe',
-      timeout: 60000,
+      timeout: 120000,
       env: venvEnv,
     });
     const py = venvPythonPath(venvDir);
-    execFileSync(uv, ['pip', 'install', '--python', py, '--no-cache', installSource], {
+    execFileSync(uv, pipArgs, {
       stdio: 'pipe',
       timeout: 120000,
       env: venvEnv,
@@ -388,7 +404,7 @@ export function resolveRuntime({
     }
   }
 
-  if (autoBootstrap && pluginData && bestBasePython) {
+  if (autoBootstrap && pluginData) {
     const boot = tryBootstrapVenv({ basePython: bestBasePython, pluginRoot, pluginData, env });
     if (boot.ok && boot.info) {
       writeStamp(pluginData, boot.info);
@@ -400,8 +416,9 @@ export function resolveRuntime({
   }
 
   const fixHint = bestBasePython
-    ? `Qualifying Python found at ${bestBasePython}, but nexus-memory runtime is missing. Build a non-editable venv with:\n  ${bestBasePython} tools/install.py --venv "$HOME/.local/share/nexus-memory/venvs/0.2.0"`
-    : 'Install Python >= 3.12 linked against SQLite >= 3.51.3 (on macOS: `brew install python@3.14 uv`) and run `python3 tools/install.py --venv "$HOME/.local/share/nexus-memory/venvs/0.2.0"`.';
+    ? `Qualifying Python found at ${bestBasePython}, but nexus-memory runtime is missing. Install uv (` +
+      `\`curl -LsSf https://astral.sh/uv/install.sh | sh\`) or verify with:\n  uvx --python 3.13.14 --from nexus-memory==${TARGET_VERSION} nexus-memory-check`
+    : `Install uv (\`curl -LsSf https://astral.sh/uv/install.sh | sh\`) so Nexus can provision managed Python ${UV_MANAGED_PYTHON} (SQLite >= 3.51.3) and run:\n  uvx --python ${UV_MANAGED_PYTHON} --from nexus-memory==${TARGET_VERSION} nexus-memory-check`;
 
   return {
     ok: false,

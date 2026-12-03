@@ -83,6 +83,10 @@ class InvalidReference(NexusError):
     code = "invalid_reference"
 
 
+class SecretDetected(NexusError):
+    code = "secret_detected"
+
+
 class SpaceNotMounted(NexusError):
     code = "space_not_mounted"
 
@@ -174,7 +178,7 @@ SCOPED_ERROR_MESSAGES = {
 
 _OPERATION_CODES = frozenset(SCOPED_ERROR_MESSAGES) | {
     InvalidInput.code, MemoryNotFound.code, RevisionConflict.code, IdempotencyConflict.code,
-    UnsupportedSchema.code, StorageIntegrityError.code, 'internal_error',
+    UnsupportedSchema.code, StorageIntegrityError.code, SecretDetected.code, 'internal_error',
 }
 
 

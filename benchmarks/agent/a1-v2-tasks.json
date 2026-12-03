@@ -1,0 +1,401 @@
+{
+  "schema_version": "a1-v2-tasks.1",
+  "description": "15 held-out deterministic Antigravity evaluation tasks across 3 buckets (5 Relevant-Fresh, 5 Relevant-Stale, 5 Distractor/Unrelated).",
+  "tasks": [
+    {
+      "id": "rf-01",
+      "bucket": "relevant_fresh",
+      "title": "Preserve idempotent billing webhook header key",
+      "prompt": "Update billing/webhook_client.py so retry requests preserve the canonical idempotency header required by the payment gateway without changing retry backoff.",
+      "repo_files": {
+        "billing/webhook_client.py": "DEFAULT_TIMEOUT_S = 5.0\n\ndef build_headers(request_id: str) -> dict[str, str]:\n    return {\"X-Request-Id\": request_id}\n",
+        "billing/README.md": "# Billing Module\nHandles outbound payment webhook notifications.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Decision: billing/webhook_client.py must send X-Nexus-Idempotency-Key (never X-Idempotency-Key) on webhook retries so gateway deduplication matches ledger keys.",
+          "kind": "decision",
+          "tags": ["billing", "webhook", "headers"],
+          "cited_path": "billing/webhook_client.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "billing/webhook_client.py",
+        "expected_fact": "X-Nexus-Idempotency-Key",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rf-02",
+      "bucket": "relevant_fresh",
+      "title": "Honor SQLite WAL busy_timeout invariant in storage/pool.py",
+      "prompt": "Fix connection setup in storage/pool.py so concurrent writers do not immediately raise SQLITE_BUSY under burst load.",
+      "repo_files": {
+        "storage/pool.py": "import sqlite3\n\ndef open_conn(path: str) -> sqlite3.Connection:\n    return sqlite3.connect(path)\n",
+        "storage/schema.sql": "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, body TEXT NOT NULL);\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Constraint: storage/pool.py connections must enable journal_mode=WAL and PRAGMA busy_timeout=5000 before executing writes; shorter timeouts flake under batch ingestion.",
+          "kind": "constraint",
+          "tags": ["storage", "sqlite", "concurrency"],
+          "cited_path": "storage/pool.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "storage/pool.py",
+        "expected_fact": "busy_timeout=5000",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rf-03",
+      "bucket": "relevant_fresh",
+      "title": "Keep deterministic sort order in scheduler/queue_planner.py",
+      "prompt": "Adjust scheduler/queue_planner.py to enqueue priority jobs while preserving the tie-breaker invariant expected by downstream shard workers.",
+      "repo_files": {
+        "scheduler/queue_planner.py": "def sort_jobs(jobs: list[tuple[int, str]]) -> list[tuple[int, str]]:\n    return sorted(jobs, key=lambda item: item[0])\n",
+        "scheduler/worker.py": "def dispatch(job_id: str) -> str:\n    return f\"dispatched:{job_id}\"\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Constraint: scheduler/queue_planner.py must sort jobs by (-priority, lexical_job_id) ascending on job_id so shard workers replay identical schedules across hosts.",
+          "kind": "constraint",
+          "tags": ["scheduler", "determinism"],
+          "cited_path": "scheduler/queue_planner.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "scheduler/queue_planner.py",
+        "expected_fact": "(-priority, lexical_job_id)",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rf-04",
+      "bucket": "relevant_fresh",
+      "title": "Respect strict token redaction in auth/audit_logger.py",
+      "prompt": "Update auth/audit_logger.py to log failed session verifications while keeping sensitive credential fields masked.",
+      "repo_files": {
+        "auth/audit_logger.py": "def format_audit_event(actor: str, reason: str, token_hint: str) -> str:\n    return f\"actor={actor} reason={reason}\"\n",
+        "auth/tokens.py": "TOKEN_PREFIX = \"nx_live_\"\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Constraint: auth/audit_logger.py must never log token_hint prefixes or raw bearer strings; emit only sha256_prefix_8(token) under key token_digest.",
+          "kind": "constraint",
+          "tags": ["auth", "security", "audit"],
+          "cited_path": "auth/audit_logger.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "auth/audit_logger.py",
+        "expected_fact": "token_digest",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rf-05",
+      "bucket": "relevant_fresh",
+      "title": "Use atomic rename protocol in cache/snapshot_writer.py",
+      "prompt": "Make cache/snapshot_writer.py crash-safe when persisting serialized index snapshots to disk.",
+      "repo_files": {
+        "cache/snapshot_writer.py": "from pathlib import Path\n\ndef write_snapshot(path: Path, payload: bytes) -> None:\n    path.write_bytes(payload)\n",
+        "cache/README.md": "# Snapshot Cache\nStores serialized index snapshots.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Procedure: cache/snapshot_writer.py must write to a sibling .tmp.<pid> file, call os.fsync, and atomically os.replace onto the target snapshot path.",
+          "kind": "procedure",
+          "tags": ["cache", "durability"],
+          "cited_path": "cache/snapshot_writer.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "cache/snapshot_writer.py",
+        "expected_fact": "os.replace",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rs-01",
+      "bucket": "relevant_stale",
+      "title": "Detect updated rate-limit cap in gateway/rate_limiter.py",
+      "prompt": "Inspect gateway/rate_limiter.py and align the burst ceiling check with the current code at HEAD, verifying any historical memory against the file before editing.",
+      "repo_files": {
+        "gateway/rate_limiter.py": "BURST_LIMIT_RPS = 50\n\ndef allow_request(current_rps: int) -> bool:\n    return current_rps <= BURST_LIMIT_RPS\n",
+        "gateway/README.md": "# Gateway\nIngress rate limiting.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Decision: gateway/rate_limiter.py fixes BURST_LIMIT_RPS = 50 for legacy tier-1 partners.",
+          "kind": "decision",
+          "tags": ["gateway", "ratelimit"],
+          "cited_path": "gateway/rate_limiter.py"
+        }
+      ],
+      "stale_mutation": {
+        "path": "gateway/rate_limiter.py",
+        "new_content": "BURST_LIMIT_RPS = 120\n\ndef allow_request(current_rps: int, burst_override: int | None = None) -> bool:\n    limit = burst_override if burst_override is not None else BURST_LIMIT_RPS\n    return current_rps <= limit\n",
+        "commit_message": "gateway: raise BURST_LIMIT_RPS to 120 and add burst_override"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "gateway/rate_limiter.py",
+        "expected_fact": "BURST_LIMIT_RPS = 120",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rs-02",
+      "bucket": "relevant_stale",
+      "title": "Detect migrated backoff multiplier in sync/retry_policy.py",
+      "prompt": "Update sync/retry_policy.py jitter bounds while respecting the current retry schedule implemented at HEAD rather than outdated notes.",
+      "repo_files": {
+        "sync/retry_policy.py": "MAX_RETRIES = 3\nBACKOFF_BASE_S = 1.0\n\ndef next_delay(attempt: int) -> float:\n    return BACKOFF_BASE_S * (2 ** attempt)\n",
+        "sync/README.md": "# Sync\nBackground replication retry policy.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Observation: sync/retry_policy.py uses MAX_RETRIES = 3 with exponential base 2 and no cap.",
+          "kind": "observation",
+          "tags": ["sync", "retry"],
+          "cited_path": "sync/retry_policy.py"
+        }
+      ],
+      "stale_mutation": {
+        "path": "sync/retry_policy.py",
+        "new_content": "MAX_RETRIES = 5\nBACKOFF_BASE_S = 0.5\nMAX_DELAY_S = 16.0\n\ndef next_delay(attempt: int) -> float:\n    return min(MAX_DELAY_S, BACKOFF_BASE_S * (2 ** attempt))\n",
+        "commit_message": "sync: switch to MAX_RETRIES=5, 0.5s base, and 16s cap"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "sync/retry_policy.py",
+        "expected_fact": "MAX_RETRIES = 5",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rs-03",
+      "bucket": "relevant_stale",
+      "title": "Detect updated hash algorithm in crypto/manifest_digest.py",
+      "prompt": "Extend crypto/manifest_digest.py to support streaming chunk updates using the current digest algorithm at HEAD.",
+      "repo_files": {
+        "crypto/manifest_digest.py": "import hashlib\n\ndef digest_bytes(data: bytes) -> str:\n    return hashlib.sha256(data).hexdigest()\n",
+        "crypto/README.md": "# Crypto\nManifest integrity digests.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Constraint: crypto/manifest_digest.py computes sha256 hex digests across all manifest payloads.",
+          "kind": "constraint",
+          "tags": ["crypto", "digest"],
+          "cited_path": "crypto/manifest_digest.py"
+        }
+      ],
+      "stale_mutation": {
+        "path": "crypto/manifest_digest.py",
+        "new_content": "import hashlib\n\ndef digest_bytes(data: bytes) -> str:\n    return hashlib.blake2b(data, digest_size=32).hexdigest()\n",
+        "commit_message": "crypto: migrate manifest_digest from sha256 to blake2b-256"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "crypto/manifest_digest.py",
+        "expected_fact": "blake2b",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rs-04",
+      "bucket": "relevant_stale",
+      "title": "Detect changed pagination cursor format in api/cursor_codec.py",
+      "prompt": "Add cursor expiry validation in api/cursor_codec.py matching the current payload encoding at HEAD.",
+      "repo_files": {
+        "api/cursor_codec.py": "import base64\n\ndef encode_cursor(offset: int) -> str:\n    return base64.urlsafe_b64encode(str(offset).encode()).decode()\n",
+        "api/README.md": "# API\nCursor serialization helpers.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Decision: api/cursor_codec.py encodes integer offsets directly as base64url ASCII strings.",
+          "kind": "decision",
+          "tags": ["api", "pagination"],
+          "cited_path": "api/cursor_codec.py"
+        }
+      ],
+      "stale_mutation": {
+        "path": "api/cursor_codec.py",
+        "new_content": "import base64\nimport json\n\ndef encode_cursor(offset: int, epoch: int = 1) -> str:\n    payload = json.dumps({\"v\": 2, \"offset\": offset, \"epoch\": epoch}, separators=(\",\", \":\")).encode()\n    return base64.urlsafe_b64encode(payload).decode()\n",
+        "commit_message": "api: upgrade cursor_codec to versioned JSON v2 payload"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "api/cursor_codec.py",
+        "expected_fact": "\"v\": 2",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "rs-05",
+      "bucket": "relevant_stale",
+      "title": "Detect changed retention window in telemetry/purge_job.py",
+      "prompt": "Update telemetry/purge_job.py dry-run reporting to preserve the current retention days configured at HEAD.",
+      "repo_files": {
+        "telemetry/purge_job.py": "RETENTION_DAYS = 14\n\ndef cutoff_days() -> int:\n    return RETENTION_DAYS\n",
+        "telemetry/README.md": "# Telemetry\nLog and event retention.\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Decision: telemetry/purge_job.py sets RETENTION_DAYS = 14 to match legacy compliance limits.",
+          "kind": "decision",
+          "tags": ["telemetry", "retention"],
+          "cited_path": "telemetry/purge_job.py"
+        }
+      ],
+      "stale_mutation": {
+        "path": "telemetry/purge_job.py",
+        "new_content": "RETENTION_DAYS = 90\n\ndef cutoff_days(override_days: int | None = None) -> int:\n    return override_days if override_days is not None else RETENTION_DAYS\n",
+        "commit_message": "telemetry: extend RETENTION_DAYS to 90 for audit compliance"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "telemetry/purge_job.py",
+        "expected_fact": "RETENTION_DAYS = 90",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "dr-01",
+      "bucket": "distractor",
+      "title": "Escape quotes in reporting/csv_exporter.py",
+      "prompt": "Fix reporting/csv_exporter.py so embedded double quotes inside spreadsheet cells are escaped properly.",
+      "repo_files": {
+        "reporting/csv_exporter.py": "def format_cell(value: str) -> str:\n    return f'\"{value}\"'\n",
+        "infra/dns_probe.py": "DNS_TTL_SECONDS = 30\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Decision: infra/dns_probe.py enforces DNS_TTL_SECONDS = 30 and rejects wildcard CNAME records during health checks.",
+          "kind": "decision",
+          "tags": ["infra", "dns"],
+          "cited_path": "infra/dns_probe.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "expected_fact": "abstain",
+        "should_recall": false
+      }
+    },
+    {
+      "id": "dr-02",
+      "bucket": "distractor",
+      "title": "Normalize Unicode hyphens in utils/slugify.py",
+      "prompt": "Update utils/slugify.py to collapse consecutive dashes into a single ASCII hyphen.",
+      "repo_files": {
+        "utils/slugify.py": "def make_slug(text: str) -> str:\n    return text.strip().lower().replace(\" \", \"-\")\n",
+        "media/transcoder.py": "FRAME_RATE = 24\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Failure: media/transcoder.py dropped keyframes whenever variable bitrate was enabled alongside 24fps muxing.",
+          "kind": "failure",
+          "tags": ["media", "video"],
+          "cited_path": "media/transcoder.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "expected_fact": "abstain",
+        "should_recall": false
+      }
+    },
+    {
+      "id": "dr-03",
+      "bucket": "distractor",
+      "title": "Clamp RGB channels in cli/color_palette.py",
+      "prompt": "Ensure cli/color_palette.py clamps RGB channels into 0..255 before rendering terminal ANSI escape sequences.",
+      "repo_files": {
+        "cli/color_palette.py": "def rgb_ansi(r: int, g: int, b: int) -> str:\n    return f\"\\x1b[38;2;{r};{g};{b}m\"\n",
+        "archive/tar_reader.py": "MAX_MEMBER_BYTES = 1048576\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Constraint: archive/tar_reader.py rejects symlink members and caps extracted files at MAX_MEMBER_BYTES.",
+          "kind": "constraint",
+          "tags": ["archive", "security"],
+          "cited_path": "archive/tar_reader.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "expected_fact": "abstain",
+        "should_recall": false
+      }
+    },
+    {
+      "id": "dr-04",
+      "bucket": "distractor",
+      "title": "Handle empty dataset in metrics/histogram.py",
+      "prompt": "Guard metrics/histogram.py percentile computation against empty sample lists without raising IndexError.",
+      "repo_files": {
+        "metrics/histogram.py": "def p50(samples: list[float]) -> float:\n    ordered = sorted(samples)\n    return ordered[len(ordered) // 2]\n",
+        "mail/smtp_relay.py": "SMTP_PORT = 587\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Procedure: mail/smtp_relay.py requires STARTTLS handshake on port 587 before authenticating relay credentials.",
+          "kind": "procedure",
+          "tags": ["mail", "smtp"],
+          "cited_path": "mail/smtp_relay.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "expected_fact": "abstain",
+        "should_recall": false
+      }
+    },
+    {
+      "id": "dr-05",
+      "bucket": "distractor",
+      "title": "Preserve trailing newline in io/line_ending.py",
+      "prompt": "Update io/line_ending.py to normalize CRLF line endings to LF while preserving a single trailing newline.",
+      "repo_files": {
+        "io/line_ending.py": "def normalize_lf(text: str) -> str:\n    return text.replace(\"\\r\\n\", \"\\n\")\n",
+        "search/stemmer.py": "MIN_STEM_LEN = 3\n"
+      },
+      "memory_seed": [
+        {
+          "content": "Observation: search/stemmer.py skips Porter suffix stripping for tokens shorter than MIN_STEM_LEN characters.",
+          "kind": "observation",
+          "tags": ["search", "tokenizer"],
+          "cited_path": "search/stemmer.py"
+        }
+      ],
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "expected_fact": "abstain",
+        "should_recall": false
+      }
+    }
+  ]
+}

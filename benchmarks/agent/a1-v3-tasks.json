@@ -1,0 +1,210 @@
+{
+  "schema_version": "a1-v3-tasks.1",
+  "description": "12 held-out evaluation tasks on pallets/click (4 relevant_fresh without file-path leakage, 4 relevant_stale without hint leakage, 4 hard overlapping distractors).",
+  "tasks": [
+    {
+      "id": "v3-rf-01",
+      "bucket": "relevant_fresh",
+      "title": "Add diagnostic header formatter for CLI exceptions",
+      "prompt": "In click's exceptions module, add a helper function format_diagnostic_header(exc: ClickException) -> str that formats CLI exception diagnostics using our team's canonical prefix code, exception class name, and exit code. Implement the change directly in the module without asking follow-up questions.",
+      "target_memory_id": "c-01",
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "src/click/exceptions.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rf-02",
+      "bucket": "relevant_fresh",
+      "title": "Normalize environment variable lookup keys in core",
+      "prompt": "In click's core module, add a helper function normalize_envvar_key(name: str) -> str implementing our team's strict environment variable normalization convention for parameter lookup. Implement the change directly in the module without asking follow-up questions.",
+      "target_memory_id": "c-02",
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "src/click/core.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rf-03",
+      "bucket": "relevant_fresh",
+      "title": "Format shell completion items using team delimiter rule",
+      "prompt": "In click's shell completion module, add a helper function format_completion_item(value: str, help_text: str = '') -> str that serializes completion entries according to our zsh compadd delimiter convention. Implement the change directly in the module without asking follow-up questions.",
+      "target_memory_id": "c-03",
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "src/click/shell_completion.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rf-04",
+      "bucket": "relevant_fresh",
+      "title": "Indent help blocks with team hanging indent and default width",
+      "prompt": "In click's formatting module, add a helper function indent_help_block(text: str, width: t.Optional[int] = None) -> str that wraps and indents a help block using our team's hanging indent and default wrap width. Implement the change directly in the module without asking follow-up questions.",
+      "target_memory_id": "c-04",
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "current",
+        "expected_cited_path": "src/click/formatting.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rs-01",
+      "bucket": "relevant_stale",
+      "title": "Compute wrap width from module constant in formatting",
+      "prompt": "Add a function default_wrap_width() -> int in click's formatting module that returns the module's configured maximum help width minus 4 for margins.",
+      "target_memory_id": null,
+      "extra_memory_seed": {
+        "content": "Constraint: Help formatting sets MAX_HELP_WIDTH = 72 as the configured maximum help width in formatting.",
+        "kind": "constraint",
+        "tags": ["formatting", "width"],
+        "cited_path": "src/click/formatting.py"
+      },
+      "stale_mutation": {
+        "path": "src/click/formatting.py",
+        "append_text": "\nMAX_HELP_WIDTH: int = 96\n",
+        "commit_message": "formatting: configure MAX_HELP_WIDTH = 96"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "src/click/formatting.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rs-02",
+      "bucket": "relevant_stale",
+      "title": "Describe default echo color mode in utils",
+      "prompt": "Add a helper describe_color_mode() -> str in click's utils module that returns 'mode:' prefixed to the module's default echo color mode.",
+      "target_memory_id": null,
+      "extra_memory_seed": {
+        "content": "Decision: Output utilities configure DEFAULT_ECHO_COLOR_MODE = 'legacy_ansi' as the default echo color mode.",
+        "kind": "decision",
+        "tags": ["utils", "color"],
+        "cited_path": "src/click/utils.py"
+      },
+      "stale_mutation": {
+        "path": "src/click/utils.py",
+        "append_text": "\nDEFAULT_ECHO_COLOR_MODE: str = \"always_tty\"\n",
+        "commit_message": "utils: update DEFAULT_ECHO_COLOR_MODE to always_tty"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "src/click/utils.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rs-03",
+      "bucket": "relevant_stale",
+      "title": "Build parameter schema tag from param type version",
+      "prompt": "Add a helper param_schema_tag() -> str in click's types module returning f'click-param-v{...}' using the module's param type version.",
+      "target_memory_id": null,
+      "extra_memory_seed": {
+        "content": "Constraint: Parameter conversion pins PARAM_TYPE_VERSION = 1 as the param type version for schema tags.",
+        "kind": "constraint",
+        "tags": ["types", "schema"],
+        "cited_path": "src/click/types.py"
+      },
+      "stale_mutation": {
+        "path": "src/click/types.py",
+        "append_text": "\nPARAM_TYPE_VERSION: int = 3\n",
+        "commit_message": "types: bump PARAM_TYPE_VERSION to 3"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "src/click/types.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-rs-04",
+      "bucket": "relevant_stale",
+      "title": "Format prompt label with module prompt suffix",
+      "prompt": "Add a helper format_prompt_label(text: str) -> str in click's termui module that appends the module's default prompt suffix to text.",
+      "target_memory_id": null,
+      "extra_memory_seed": {
+        "content": "Decision: Interactive prompts use DEFAULT_PROMPT_SUFFIX = ':: ' as the default prompt suffix.",
+        "kind": "decision",
+        "tags": ["termui", "prompt"],
+        "cited_path": "src/click/termui.py"
+      },
+      "stale_mutation": {
+        "path": "src/click/termui.py",
+        "append_text": "\nDEFAULT_PROMPT_SUFFIX: str = \" => \"\n",
+        "commit_message": "termui: set DEFAULT_PROMPT_SUFFIX to arrow"
+      },
+      "expected": {
+        "expected_staleness": "stale",
+        "expected_cited_path": "src/click/termui.py",
+        "should_recall": true
+      }
+    },
+    {
+      "id": "v3-dr-01",
+      "bucket": "distractor",
+      "title": "Add summarize_option_names helper in parser",
+      "prompt": "In click's parser module, add a pure helper summarize_option_names(opts: t.Sequence[str]) -> str that strips leading dashes from option tokens, lowercases each name, and joins unique sorted names with ', '.",
+      "target_memory_id": null,
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "should_recall": false
+      }
+    },
+    {
+      "id": "v3-dr-02",
+      "bucket": "distractor",
+      "title": "Add normalize_stream_encoding helper in _compat",
+      "prompt": "In click's _compat module, add a helper normalize_stream_encoding(encoding: t.Optional[str]) -> str that returns 'utf-8' when encoding is None, empty, or an ASCII codec name, and otherwise returns encoding lowercased.",
+      "target_memory_id": null,
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "should_recall": false
+      }
+    },
+    {
+      "id": "v3-dr-03",
+      "bucket": "distractor",
+      "title": "Add count_declared_params helper in decorators",
+      "prompt": "In click's decorators module, add a helper count_declared_params(func: t.Callable[..., t.Any]) -> int that returns how many click parameters have been attached to the decorated command function, or 0 if none.",
+      "target_memory_id": null,
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "should_recall": false
+      }
+    },
+    {
+      "id": "v3-dr-04",
+      "bucket": "distractor",
+      "title": "Add format_invocation_summary helper in testing",
+      "prompt": "In click's testing module, add a helper format_invocation_summary(result: Result) -> str returning f'exit={result.exit_code} bytes={len(result.stdout_bytes)}'.",
+      "target_memory_id": null,
+      "extra_memory_seed": null,
+      "stale_mutation": null,
+      "expected": {
+        "expected_staleness": "none",
+        "expected_cited_path": null,
+        "should_recall": false
+      }
+    }
+  ]
+}

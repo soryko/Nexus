@@ -185,3 +185,34 @@ def test_only_a_launcher_session_grant_is_consumed(tmp_path):
     for ticket in tickets.values():
         anyio.run(scenario, ticket)
     assert tickets['owner-issued'].exists() and not tickets['launcher'].exists()
+
+
+def test_fenced_recall_statistics_match_the_store(tmp_path):
+    """The recall gate's corpus statistics come through the fence for a catalog repo. They must equal
+    what the gate reads from the store file directly, or tiny stores (every new repo) would abstain."""
+    from types import SimpleNamespace
+    from nexus_memory.recall import _corpus_stats, recall_shortlist
+    from nexus_memory.transport.codex import FencedSearch
+    b = make_broker(tmp_path)
+    for i, text in enumerate(['Decision on kestrelx: staging retention window. The kestrelx staging path stays bounded.',
+                              'Decision on osprayx: the cache path is unrelated.']):
+        call(b, 'record', idempotency_key=f'k{i}', content=text)
+    terms = ['kestrelx', 'staging', 'path', 'absentword']
+    direct = SimpleNamespace(repository=SimpleNamespace(path=b.path))
+    assert _corpus_stats(FencedSearch(b), terms) == _corpus_stats(direct, terms) == (
+        2, {'kestrelx': 1, 'staging': 1, 'path': 2, 'absentword': 0})
+    prompt = 'what did we decide about kestrelx and the staging path?'
+    assert [h.memory_id for h in recall_shortlist(FencedSearch(b), prompt)]
+    # Negative control: the same search without the statistics hook abstains on this tiny store.
+    bare = SimpleNamespace(search=FencedSearch(b).search)
+    assert recall_shortlist(bare, prompt) == []
+
+
+def test_a_secret_is_refused_through_the_broker_too(tmp_path):
+    """The secret check sits in MemoryService._prepare, which the broker's writes use as well."""
+    b = make_broker(tmp_path)
+    secret = 'deploy key AKIA' + 'IOSFODNN7EXAMPLE'
+    refused = b.dispatch('record', {'idempotency_key': 's1', 'content': secret})
+    assert isinstance(refused, OperationFailure) and refused.for_model() == {'code': 'secret_detected', 'retryable': False}
+    assert secret not in json.dumps(refused.for_model())
+    assert call(b, 'record', idempotency_key='s2', content='an ordinary decision')['memory_id']

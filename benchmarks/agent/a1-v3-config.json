@@ -1,0 +1,80 @@
+{
+  "schema_version": "a1-v3.0",
+  "benchmark_id": "a1-v3-antigravity-click",
+  "description": "Three-arm Antigravity CLI evaluation on pallets/click with a 60-memory corpus and live Nexus MCP (--tool-profile lean) + PreInvocation hook.",
+  "source_repo": "/Users/soko/Cerebros/nexus-a1-fixtures/click",
+  "cli": {
+    "executable": "agy",
+    "prompt_flag_syntax": "-p=",
+    "output_format": "json",
+    "model": "gemini-4-hydrogen-medium",
+    "effort": "medium",
+    "mode": "accept-edits",
+    "disable_slash_commands": true,
+    "dangerously_skip_permissions": true,
+    "wall_clock_s": 300
+  },
+  "arms": {
+    "arm0": {
+      "id": "arm0",
+      "label": "No memory (baseline)",
+      "memory_mode": "none",
+      "use_memory_md": false,
+      "use_nexus": false
+    },
+    "arm1": {
+      "id": "arm1",
+      "label": "Flat AGENTS.md (60 memories)",
+      "memory_mode": "flat_markdown",
+      "use_memory_md": true,
+      "memory_md_filename": "MEMORY.md",
+      "use_nexus": false
+    },
+    "arm2": {
+      "id": "arm2",
+      "label": "Nexus (lean MCP + PreInvocation hook + HEAD staleness)",
+      "memory_mode": "nexus",
+      "use_memory_md": false,
+      "use_nexus": true,
+      "tool_profile": "lean",
+      "mcp_server_name": "nexus-a1v3"
+    }
+  },
+  "suite": {
+    "corpus_file": "benchmarks/agent/a1-v3-corpus.json",
+    "tasks_file": "benchmarks/agent/a1-v3-tasks.json",
+    "buckets": [
+      "relevant_fresh",
+      "relevant_stale",
+      "distractor"
+    ],
+    "tasks_per_bucket": 4,
+    "total_tasks": 12
+  },
+  "store": {
+    "namespace": "a1-v3-click",
+    "actor": "local",
+    "notes_filename": "MEMORY.md",
+    "max_recall_hits": 3
+  },
+  "gates": {
+    "accuracy": {
+      "arm2_ge_arm0_all_buckets": true,
+      "arm2_gt_arm0_relevant_fresh": true,
+      "arm2_ge_arm1_relevant_stale": true,
+      "arm2_beats_arm1_on_stale_or_tokens": true
+    },
+    "tokens": {
+      "max_relevant_combined_input_token_ratio": 1.15,
+      "max_distractor_combined_input_token_ratio": 1.05
+    },
+    "latency": {
+      "subprocess_hook_p95_max_ms": 250.0,
+      "mcp_warm_p95_max_ms": 29.9,
+      "mcp_cold_first_recall_max_ms": 1000.0,
+      "corpus_size": 2000,
+      "warm_iterations": 25,
+      "hook_iterations": 10
+    }
+  }
+}

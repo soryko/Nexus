@@ -64,7 +64,11 @@ def rehearse(root):
          str(old),'--db',str(path),'--namespace','fixture','--actor','local']
     reject=subprocess.run(cmd,cwd=f.git,env=f.env,input='',text=True,capture_output=True,timeout=15)
     require(reject.returncode==1 and 'database schema is newer than this application' in reject.stderr,'v4 startup schema refusal')
-    require(worker('get',mid)==before and worker('record')==r,'exact bytes, evidence and legacy receipt')
+    # get gained a read-time 'staleness' verdict (computed against HEAD, not stored), which the v4 build lacks.
+    # Everything stored must still match exactly; the new verdict must say the reference is current.
+    after=worker('get',mid)
+    require(after.pop('staleness',None)=='current','staleness at HEAD')
+    require(after==before and worker('record')==r,'exact bytes, evidence and legacy receipt')
     ref,=before['references']; require(ref['commit_oid']==f.vcs('rev-parse','HEAD') and ref['object_oid']==f.vcs('rev-parse','HEAD:test.txt'),'Git proof')
     require([h['memory_id'] for h in worker('search')['hits']]==[mid],'search')
     restored=root/'restore'; snap=backup_store(path,restored)

@@ -646,6 +646,11 @@ class GuardedService:
             return await call_next(ctx)
 
 
+def _configured_tool_profile(explicit: str | None = None) -> str:
+    candidate = (explicit if explicit is not None else os.environ.get("NEXUS_TOOL_PROFILE", "full")).strip().lower()
+    return candidate if candidate in ("full", "lean") else "full"
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Antigravity MCP gateway for Nexus Memory.")
     parser.add_argument("expected_project", nargs="?", type=Path, default=None)
@@ -654,6 +659,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         default=None,
         help="Owner-pinned absolute checkout path for workspace-local configs on hosts without MCP roots.",
+    )
+    parser.add_argument(
+        "--tool-profile",
+        choices=("full", "lean"),
+        default=None,
+        help="Tool surface profile: full (all 9 tools) or lean (search, get, record, revise).",
     )
     return parser.parse_args(argv)
 
@@ -668,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         database=lambda: guard.database_path,
         activity_journal=lambda: guard.journal,
         enable_mcp_apps=True,
+        tool_profile=_configured_tool_profile(args.tool_profile),
     )
     server.middleware.insert(0, guard.authorize)
     server.run()

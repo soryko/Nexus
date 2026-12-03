@@ -1,0 +1,426 @@
+{
+  "schema_version": "a1-v3-corpus.1",
+  "description": "60 engineering memories grounded in real pallets/click files (src/click/*.py), including 4 fresh-convention targets and 56 subsystem notes across core, parser, formatting, exceptions, shell_completion, termui, types, utils, testing, decorators, globals, and _compat.",
+  "memories": [
+    {
+      "id": "c-01",
+      "content": "Decision: CLI exception diagnostic headers use the canonical prefix 'NX-CLICK-ERR:' before exception class name and exit code so log aggregators correlate ClickException errors uniformly.",
+      "kind": "decision",
+      "tags": ["exceptions", "diagnostics"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-02",
+      "content": "Constraint: Environment variable lookup keys must normalize parameter names by stripping leading dashes, converting hyphens and dots to double underscores '__', and uppercasing ASCII characters.",
+      "kind": "constraint",
+      "tags": ["core", "envvar"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-03",
+      "content": "Constraint: Shell completion items must serialize value and help separated by a single tab '\\t' with literal newlines escaped as spaces, never colon ':', for zsh compadd compatibility.",
+      "kind": "constraint",
+      "tags": ["shell-completion", "zsh"],
+      "cited_path": "src/click/shell_completion.py"
+    },
+    {
+      "id": "c-04",
+      "content": "Procedure: Help block indentation formatting uses a 3-space hanging indent ('   ') on continuation lines and defaults to width=76 unless caller passes an explicit wrap width.",
+      "kind": "procedure",
+      "tags": ["formatting", "help"],
+      "cited_path": "src/click/formatting.py"
+    },
+    {
+      "id": "c-05",
+      "content": "Observation: Context object cleanup callbacks registered via call_on_close execute in LIFO order when the Context exits.",
+      "kind": "observation",
+      "tags": ["core", "context"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-06",
+      "content": "Constraint: BaseCommand.make_context must bind the current Context onto the thread-local stack before resolving parameter default_map values.",
+      "kind": "constraint",
+      "tags": ["core", "context"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-07",
+      "content": "Decision: Group commands set invoke_without_command=False by default so missing subcommands trigger usage error exit code 2.",
+      "kind": "decision",
+      "tags": ["core", "command"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-08",
+      "content": "Observation: Parameter.type_cast_value distinguishes UNSET sentinel values from explicit None before invoking ParamType.convert.",
+      "kind": "observation",
+      "tags": ["core", "parameter"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-09",
+      "content": "Failure: Calling Option.handle_parse_result without resolving ParameterSource caused eager callbacks to misreport command line precedence.",
+      "kind": "failure",
+      "tags": ["core", "option"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-10",
+      "content": "Constraint: Argument parameters disallow help text attributes and reject prompt= keyword arguments during initialization.",
+      "kind": "constraint",
+      "tags": ["core", "parameter"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-11",
+      "content": "Observation: Command.format_options groups secondary parameter help entries under an Options section sorted by declaration order.",
+      "kind": "observation",
+      "tags": ["core", "formatting"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-12",
+      "content": "Decision: MultiCommand.resolve_command returns a 3-tuple of (cmd_name, cmd, args) and raises UsageError when a prefix match is disabled.",
+      "kind": "decision",
+      "tags": ["core", "command"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-13",
+      "content": "Constraint: Context.find_root walks parent pointers until parent is None; never mutate Context.parent after construction.",
+      "kind": "constraint",
+      "tags": ["core", "context"],
+      "cited_path": "src/click/core.py"
+    },
+    {
+      "id": "c-14",
+      "content": "Observation: OptionParser.parse_args stops option scanning immediately upon encountering the bare '--' end-of-options marker.",
+      "kind": "observation",
+      "tags": ["parser", "option"],
+      "cited_path": "src/click/parser.py"
+    },
+    {
+      "id": "c-15",
+      "content": "Decision: split_opt separates the leading prefix characters ('--', '-', '+') from the bare option token while preserving case.",
+      "kind": "decision",
+      "tags": ["parser", "option"],
+      "cited_path": "src/click/parser.py"
+    },
+    {
+      "id": "c-16",
+      "content": "Constraint: OptionParser handles clustered short flags by splitting each single-letter flag unless the option consumes an attached value.",
+      "kind": "constraint",
+      "tags": ["parser", "option"],
+      "cited_path": "src/click/parser.py"
+    },
+    {
+      "id": "c-17",
+      "content": "Observation: ParsingState tracks leftover unparsed positional arguments separately from matched option values in rargs and largs.",
+      "kind": "observation",
+      "tags": ["parser", "state"],
+      "cited_path": "src/click/parser.py"
+    },
+    {
+      "id": "c-18",
+      "content": "Failure: Passing ignore_unknown_options=True dropped attached '--flag=value' payloads when combined with allow_interspersed_args=False.",
+      "kind": "failure",
+      "tags": ["parser", "option"],
+      "cited_path": "src/click/parser.py"
+    },
+    {
+      "id": "c-19",
+      "content": "Constraint: HelpFormatter respects FORCED_WIDTH when non-None so deterministic test runs ignore ambient terminal columns.",
+      "kind": "constraint",
+      "tags": ["formatting", "help"],
+      "cited_path": "src/click/formatting.py"
+    },
+    {
+      "id": "c-20",
+      "content": "Observation: wrap_text preserves raw paragraphs prefixed with '\\b' without collapsing internal whitespace or line breaks.",
+      "kind": "observation",
+      "tags": ["formatting", "text"],
+      "cited_path": "src/click/formatting.py"
+    },
+    {
+      "id": "c-21",
+      "content": "Decision: HelpFormatter.write_dl calculates column width dynamically from measure_table clamped to col_max=30 and col_spacing=2.",
+      "kind": "decision",
+      "tags": ["formatting", "table"],
+      "cited_path": "src/click/formatting.py"
+    },
+    {
+      "id": "c-22",
+      "content": "Observation: join_options detects any option string containing '/' to report whether paired boolean flags exist.",
+      "kind": "observation",
+      "tags": ["formatting", "option"],
+      "cited_path": "src/click/formatting.py"
+    },
+    {
+      "id": "c-23",
+      "content": "Constraint: TextWrapper inside _textwrap expands tabs before computing display widths across multi-byte characters.",
+      "kind": "constraint",
+      "tags": ["formatting", "textwrap"],
+      "cited_path": "src/click/_textwrap.py"
+    },
+    {
+      "id": "c-24",
+      "content": "Decision: ClickException defaults to exit_code = 1 while UsageError and its subclasses default to exit_code = 2.",
+      "kind": "decision",
+      "tags": ["exceptions", "exit-code"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-25",
+      "content": "Observation: UsageError.show prints usage line and help option hint to stderr before rendering the localized Error message.",
+      "kind": "observation",
+      "tags": ["exceptions", "usage"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-26",
+      "content": "Constraint: BadParameter uses _join_param_hints to format sequence parameter hints with ' / ' separators and repr quoting.",
+      "kind": "constraint",
+      "tags": ["exceptions", "parameter"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-27",
+      "content": "Observation: FileError appends os.strerror(errno) when no custom hint string is provided to the constructor.",
+      "kind": "observation",
+      "tags": ["exceptions", "io"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-28",
+      "content": "Decision: Abort carries no payload message and is caught in BaseCommand.main to exit cleanly with status 1.",
+      "kind": "decision",
+      "tags": ["exceptions", "abort"],
+      "cited_path": "src/click/exceptions.py"
+    },
+    {
+      "id": "c-29",
+      "content": "Observation: BashComplete requires Bash >= 4.4 to support complete -o nosort when preserving candidate ordering.",
+      "kind": "observation",
+      "tags": ["shell-completion", "bash"],
+      "cited_path": "src/click/shell_completion.py"
+    },
+    {
+      "id": "c-30",
+      "content": "Decision: shell_complete partitions instruction strings on the first underscore into shell name and action ('source' or 'complete').",
+      "kind": "decision",
+      "tags": ["shell-completion", "routing"],
+      "cited_path": "src/click/shell_completion.py"
+    },
+    {
+      "id": "c-31",
+      "content": "Constraint: CompletionItem stores type ('plain', 'file', 'dir') and arbitrary keyword metadata in _info via __slots__.",
+      "kind": "constraint",
+      "tags": ["shell-completion", "model"],
+      "cited_path": "src/click/shell_completion.py"
+    },
+    {
+      "id": "c-32",
+      "content": "Observation: FishComplete emits type and value lines and skips special escaping on empty help strings.",
+      "kind": "observation",
+      "tags": ["shell-completion", "fish"],
+      "cited_path": "src/click/shell_completion.py"
+    },
+    {
+      "id": "c-33",
+      "content": "Constraint: ParamType subclasses must return None unchanged when convert receives None during parameter resolution.",
+      "kind": "constraint",
+      "tags": ["types", "parameter"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-34",
+      "content": "Observation: Choice.convert supports case_sensitive=False by mapping lowercased candidate strings back to canonical choice values.",
+      "kind": "observation",
+      "tags": ["types", "choice"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-35",
+      "content": "Decision: Path and File parameter types default envvar_list_splitter to os.path.pathsep instead of whitespace.",
+      "kind": "decision",
+      "tags": ["types", "path"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-36",
+      "content": "Observation: IntRange and FloatRange enforce min/max bounds and support open bounds via min_open and max_open flags.",
+      "kind": "observation",
+      "tags": ["types", "range"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-37",
+      "content": "Constraint: Tuple composite parameter type enforces fixed arity matching len(types) and rejects scalar inputs.",
+      "kind": "constraint",
+      "tags": ["types", "composite"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-38",
+      "content": "Observation: DateTime.convert tries '%Y-%m-%d', '%Y-%m-%dT%H:%M:%S', and '%Y-%m-%d %H:%M:%S' when formats is omitted.",
+      "kind": "observation",
+      "tags": ["types", "datetime"],
+      "cited_path": "src/click/types.py"
+    },
+    {
+      "id": "c-39",
+      "content": "Constraint: _compat.get_best_encoding falls back from ASCII streams to 'utf-8' so CLI output avoids UnicodeEncodeError.",
+      "kind": "constraint",
+      "tags": ["compat", "encoding"],
+      "cited_path": "src/click/_compat.py"
+    },
+    {
+      "id": "c-40",
+      "content": "Observation: should_strip_ansi checks Jupyter kernel streams and stream isatty status before stripping ANSI color sequences.",
+      "kind": "observation",
+      "tags": ["compat", "ansi"],
+      "cited_path": "src/click/_compat.py"
+    },
+    {
+      "id": "c-41",
+      "content": "Decision: _AtomicFile stages writes in a temporary file beside the target path and replaces atomically on close.",
+      "kind": "decision",
+      "tags": ["compat", "io"],
+      "cited_path": "src/click/_compat.py"
+    },
+    {
+      "id": "c-42",
+      "content": "Observation: term_len strips ANSI escape sequences prior to measuring printable terminal column width.",
+      "kind": "observation",
+      "tags": ["compat", "ansi"],
+      "cited_path": "src/click/_compat.py"
+    },
+    {
+      "id": "c-43",
+      "content": "Constraint: _NonClosingTextIOWrapper detaches the underlying binary stream on close so sys.stdout remains open.",
+      "kind": "constraint",
+      "tags": ["compat", "stream"],
+      "cited_path": "src/click/_compat.py"
+    },
+    {
+      "id": "c-44",
+      "content": "Observation: utils.make_str decodes bytes via get_filesystem_encoding() and falls back to utf-8 replace on UnicodeError.",
+      "kind": "observation",
+      "tags": ["utils", "encoding"],
+      "cited_path": "src/click/utils.py"
+    },
+    {
+      "id": "c-45",
+      "content": "Decision: utils.make_default_short_help truncates at the first blank paragraph boundary and strips leading '\\b' markers.",
+      "kind": "decision",
+      "tags": ["utils", "help"],
+      "cited_path": "src/click/utils.py"
+    },
+    {
+      "id": "c-46",
+      "content": "Constraint: utils.echo writes to stdout by default, supports err=True for stderr, and respects resolve_color_default(color).",
+      "kind": "constraint",
+      "tags": ["utils", "color"],
+      "cited_path": "src/click/utils.py"
+    },
+    {
+      "id": "c-47",
+      "content": "Observation: LazyFile defers opening filesystem handles until first read or write and supports '-' for stdio streams.",
+      "kind": "observation",
+      "tags": ["utils", "io"],
+      "cited_path": "src/click/utils.py"
+    },
+    {
+      "id": "c-48",
+      "content": "Decision: utils.safecall wraps cleanup callbacks to suppress exceptions without interrupting teardown.",
+      "kind": "decision",
+      "tags": ["utils", "safety"],
+      "cited_path": "src/click/utils.py"
+    },
+    {
+      "id": "c-49",
+      "content": "Observation: termui.style maps named foreground/background colors to ANSI SGR codes and resets with '\\033[0m'.",
+      "kind": "observation",
+      "tags": ["termui", "color"],
+      "cited_path": "src/click/termui.py"
+    },
+    {
+      "id": "c-50",
+      "content": "Constraint: termui.prompt builds choice hints before default brackets when calling _build_prompt.",
+      "kind": "constraint",
+      "tags": ["termui", "prompt"],
+      "cited_path": "src/click/termui.py"
+    },
+    {
+      "id": "c-51",
+      "content": "Decision: termui.confirm appends '[y/N]' or '[Y/n]' according to default=False or default=True.",
+      "kind": "decision",
+      "tags": ["termui", "prompt"],
+      "cited_path": "src/click/termui.py"
+    },
+    {
+      "id": "c-52",
+      "content": "Observation: ProgressBar in _termui_impl disables cursor hiding when output stream is not a TTY.",
+      "kind": "observation",
+      "tags": ["termui", "progress"],
+      "cited_path": "src/click/_termui_impl.py"
+    },
+    {
+      "id": "c-53",
+      "content": "Constraint: decorators.option and decorators.argument append Parameter objects onto __click_params__ in reverse decorator order.",
+      "kind": "constraint",
+      "tags": ["decorators", "parameter"],
+      "cited_path": "src/click/decorators.py"
+    },
+    {
+      "id": "c-54",
+      "content": "Decision: decorators.pass_context wraps callbacks to pass get_current_context() as the first positional argument.",
+      "kind": "decision",
+      "tags": ["decorators", "context"],
+      "cited_path": "src/click/decorators.py"
+    },
+    {
+      "id": "c-55",
+      "content": "Observation: decorators.version_option checks package metadata when version=None and exits immediately with status 0.",
+      "kind": "observation",
+      "tags": ["decorators", "version"],
+      "cited_path": "src/click/decorators.py"
+    },
+    {
+      "id": "c-56",
+      "content": "Constraint: CliRunner.invoke captures stdout/stderr using isolated _NamedTextIOWrapper streams and restores os.environ afterward.",
+      "kind": "constraint",
+      "tags": ["testing", "runner"],
+      "cited_path": "src/click/testing.py"
+    },
+    {
+      "id": "c-57",
+      "content": "Observation: testing.Result exposes exit_code, output, exception, and exc_info for inspecting failed invocations.",
+      "kind": "observation",
+      "tags": ["testing", "result"],
+      "cited_path": "src/click/testing.py"
+    },
+    {
+      "id": "c-58",
+      "content": "Constraint: globals.get_current_context(silent=True) returns None rather than raising RuntimeError when no Context is active.",
+      "kind": "constraint",
+      "tags": ["globals", "context"],
+      "cited_path": "src/click/globals.py"
+    },
+    {
+      "id": "c-59",
+      "content": "Observation: _winconsole swaps sys.stdout/sys.stderr on Windows consoles when legacy encoding cannot represent Unicode output.",
+      "kind": "observation",
+      "tags": ["compat", "windows"],
+      "cited_path": "src/click/_winconsole.py"
+    },
+    {
+      "id": "c-60",
+      "content": "Decision: Package root __init__.py re-exports public Click symbols including Command, Context, Option, Argument, and echo.",
+      "kind": "decision",
+      "tags": ["package", "exports"],
+      "cited_path": "src/click/__init__.py"
+    }
+  ]
+}

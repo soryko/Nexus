@@ -44,11 +44,12 @@ def test_the_override_moves_the_base_and_never_home(tmp_path, monkeypatch):
 
 
 def test_the_runtime_imports_the_current_scope_module():
-    """The wheel force-includes a copy of project_scope.py, so an editable venv keeps the old copy
-    until it is reinstalled, and the admin tool then runs code the hooks do not. Resync on failure:
-    `uv sync --reinstall-package nexus-memory --group atlas-ui`."""
+    """The wheel force-includes the project_scope shim as a top-level module, so an editable venv keeps
+    an old copy until it is reinstalled. Resync on failure:
+    `uv sync --reinstall-package nexus-memory --group atlas-ui`. The shim must resolve to this
+    checkout's implementation, so the admin tool runs the same code the hooks do."""
     import project_scope
-    assert Path(project_scope.__file__).read_bytes() == (ROOT / "integrations/project_scope/project_scope.py").read_bytes()
+    assert Path(project_scope.__file__).resolve() == (ROOT / "src/nexus_memory/project_scope.py").resolve()
 
 
 @pytest.mark.parametrize("value", ["relative/home", "/nonexistent/nexus-scope-home"])

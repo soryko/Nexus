@@ -31,8 +31,9 @@ def repo(path):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    # Load this file by path: other suites put stubs or the plugin copy in sys.modules['project_scope'].
-    spec = importlib.util.spec_from_file_location('project_scope_under_test', SCOPE / 'project_scope.py')
+    # Load the implementation by path (the integrations files are shims that re-export it), so that
+    # monkeypatching this module reaches the code under test, whatever other suites put in sys.modules.
+    spec = importlib.util.spec_from_file_location('project_scope_under_test', ROOT / 'src/nexus_memory/project_scope.py')
     scope = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, scope)   # dataclasses look the module up
     spec.loader.exec_module(scope)

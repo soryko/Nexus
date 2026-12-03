@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 
 import {
   compareVersionTuples,
+  findInstallSource,
   parseVersionTuple,
   resolveRuntime,
+  UV_MANAGED_PYTHON,
 } from '../../integrations/antigravity-plugin/scripts/runtime.mjs';
 import { createStudioApp } from '../../integrations/antigravity-plugin/sidecars/nexus-studio/main.mjs';
 
@@ -51,6 +53,117 @@ test('version helpers and explicit NEXUS_PYTHON override work accurately', () =>
     assert.equal(good.ok, true);
     assert.equal(good.source, 'NEXUS_PYTHON');
     assert.equal(good.info.hasPackage, true);
+  }
+});
+
+test('findInstallSource precedence covers local wheel, dev checkout, PyPI fallback, and offline mode', () => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'nx-install-src-'));
+  try {
+    const pluginRoot = join(sandbox, 'plugin');
+    mkdirSync(pluginRoot, { recursive: true });
+    const explicitWheel = join(sandbox, 'explicit.whl');
+    writeFileSync(explicitWheel, '');
+
+    assert.deepEqual(
+      findInstallSource(pluginRoot, { NEXUS_INSTALL_SOURCE: explicitWheel }),
+      { spec: explicitWheel, local: true },
+    );
+
+    mkdirSync(join(pluginRoot, 'wheels'), { recursive: true });
+    writeFileSync(join(pluginRoot, 'wheels', 'nexus_memory-0.2.0-py3-none-any.whl'), '');
+    assert.deepEqual(findInstallSource(pluginRoot, {}), {
+      spec: join(pluginRoot, 'wheels', 'nexus_memory-0.2.0-py3-none-any.whl'),
+      local: true,
+    });
+
+    assert.deepEqual(findInstallSource(PLUGIN_ROOT, {}), {
+      spec: REPO_ROOT,
+      local: true,
+    });
+
+    assert.deepEqual(findInstallSource(PLUGIN_ROOT, { NEXUS_SKIP_DEV_REPO: '1' }), {
+      spec: 'nexus-memory==0.2.0',
+      local: false,
+    });
+    assert.equal(findInstallSource(PLUGIN_ROOT, { NEXUS_SKIP_DEV_REPO: '1', NEXUS_OFFLINE: '1' }), null);
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('resolveRuntime bootstraps with uv managed Python and PyPI spec when no local qualifying Python exists', () => {
+  if (!existsSync(WORKTREE_PYTHON)) {
+    return;
+  }
+  const sandbox = mkdtempSync(join(tmpdir(), 'nx-uv-boot-'));
+  try {
+    const home = join(sandbox, 'home');
+    const pluginData = join(sandbox, 'plugin-data');
+    const pluginRoot = join(sandbox, 'installed-plugin');
+    mkdirSync(home, { mode: 0o700, recursive: true });
+    mkdirSync(pluginRoot, { recursive: true });
+
+    const uvLog = join(sandbox, 'uv-calls.jsonl');
+    const fakeUv = join(sandbox, 'fake-uv');
+    writeFileSync(
+      fakeUv,
+      `#!${WORKTREE_PYTHON}
+import json, os, pathlib, sys
+
+with open(${JSON.stringify(uvLog)}, "a") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+
+if sys.argv[1] == "venv":
+    venv_dir = pathlib.Path(sys.argv[-1])
+    py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    src_py = pathlib.Path(${JSON.stringify(WORKTREE_PYTHON)})
+    src_venv = src_py.parent.parent
+    os.symlink(src_py, py)
+    cfg = src_venv / "pyvenv.cfg"
+    if cfg.is_file() and not (venv_dir / "pyvenv.cfg").exists():
+        (venv_dir / "pyvenv.cfg").write_text(cfg.read_text())
+    src_lib = src_venv / ("Lib" if os.name == "nt" else "lib")
+    dst_lib = venv_dir / ("Lib" if os.name == "nt" else "lib")
+    if src_lib.exists() and not dst_lib.exists():
+        os.symlink(src_lib, dst_lib)
+`,
+      { mode: 0o755 },
+    );
+
+    const emptyPathDir = join(sandbox, 'empty-bin');
+    mkdirSync(emptyPathDir);
+    const resolved = resolveRuntime({
+      autoBootstrap: true,
+      pluginRoot,
+      pluginData,
+      env: {
+        HOME: home,
+        PATH: emptyPathDir,
+        NEXUS_UV: fakeUv,
+        NEXUS_SKIP_OWNER_VENVS: '1',
+        NEXUS_SKIP_SYSTEM_PYTHONS: '1',
+        NEXUS_SKIP_DEV_REPO: '1',
+      },
+    });
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.source, 'uv-bootstrap');
+
+    const lines = execFileSync(WORKTREE_PYTHON, ['-c', `import pathlib, sys; print(pathlib.Path(sys.argv[1]).read_text())`, uvLog], {
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0][0], 'venv');
+    assert.ok(lines[0].includes('--managed-python'));
+    assert.equal(lines[0][lines[0].indexOf('--python') + 1], UV_MANAGED_PYTHON);
+    assert.equal(lines[1][0], 'pip');
+    assert.equal(lines[1][1], 'install');
+    assert.equal(lines[1][lines[1].length - 1], 'nexus-memory==0.2.0');
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
   }
 });
 

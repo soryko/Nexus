@@ -344,3 +344,11 @@ def test_dsh_root_writes_only_under_maintain_and_a_worker_never_does(owner):
 def test_dsh_refuses_a_repo_outside_the_catalog(owner, tmp_path):
     outside = repo(tmp_path / 'elsewhere')
     assert owner.run('dsh', owner.runtime, cwd=outside).returncode != 0
+
+
+def test_purge_refuses_a_catalog_repo_with_a_message(owner):
+    """main's purge erases a per-project database; a catalog repo has none, so it is refused plainly."""
+    api = repo(owner.work / 'api')
+    launched(owner.run('claude', owner.runtime, cwd=api))
+    result = owner.run('purge', api, '--all-forgotten')
+    assert result.returncode == 1 and 'Traceback' not in result.stderr and 'project catalog' in result.stderr
